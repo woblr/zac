@@ -22,29 +22,33 @@ use zac_core::{
 
 fn dummy_meta(curve: &str) -> MetaSection {
     MetaSection {
-        name:             "fixture".into(),
-        version:          "1.0.0".into(),
-        protocol:         "groth16".into(),
-        curve:            curve.into(),
-        compiler:         "test".into(),
+        name: "fixture".into(),
+        version: "1.0.0".into(),
+        protocol: "groth16".into(),
+        curve: curve.into(),
+        compiler: "test".into(),
         compiler_version: "0.0".into(),
-        created_at:       0,
-        r1cs_hash:        "0x0".into(),
-        author:           None,
-        description:      None,
-        wasm_url:         None,
-        wasm_hash:        None,
-        vk_fingerprint:   None,
+        created_at: 0,
+        r1cs_hash: "0x0".into(),
+        author: None,
+        description: None,
+        wasm_url: None,
+        wasm_hash: None,
+        vk_fingerprint: None,
     }
 }
 
 fn one_input_interface() -> InterfaceSection {
     InterfaceSection {
-        public_inputs:  vec![SignalDef { name: "x".into(), kind: "field".into(), index: Some(0) }],
+        public_inputs: vec![SignalDef {
+            name: "x".into(),
+            kind: "field".into(),
+            index: Some(0),
+        }],
         private_inputs: vec![],
-        outputs:        vec![],
-        constraints:    0,
-        wires:          0,
+        outputs: vec![],
+        constraints: 0,
+        wires: 0,
     }
 }
 
@@ -53,10 +57,12 @@ fn one_input_interface() -> InterfaceSection {
 fn real_groth16_artifacts() -> (Vec<u8>, Groth16ProofBytes, [u8; 32]) {
     use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisError};
 
-    struct EqualCircuit { x: Fr }
+    struct EqualCircuit {
+        x: Fr,
+    }
     impl ConstraintSynthesizer<Fr> for EqualCircuit {
         fn generate_constraints(self, cs: ConstraintSystemRef<Fr>) -> Result<(), SynthesisError> {
-            let pub_var  = cs.new_input_variable(|| Ok(self.x))?;
+            let pub_var = cs.new_input_variable(|| Ok(self.x))?;
             let priv_var = cs.new_witness_variable(|| Ok(self.x))?;
             cs.enforce_constraint(
                 ark_relations::lc!() + pub_var,
@@ -136,12 +142,12 @@ fn build_zac(vkey_bytes: Vec<u8>, interface: InterfaceSection) -> ZacFile {
     let bytes = ZacFile {
         version_major: 1,
         version_minor: 0,
-        flags:         ZacFlags::HAS_VKEY,
-        meta:          dummy_meta("bn128"),
+        flags: ZacFlags::HAS_VKEY,
+        meta: dummy_meta("bn128"),
         interface,
         vkey_bytes,
-        wasm_bytes:    None,
-        file_hash:     [0u8; 32],
+        wasm_bytes: None,
+        file_hash: [0u8; 32],
     }
     .to_bytes()
     .unwrap();
@@ -157,7 +163,7 @@ fn verify_rejects_off_curve_proof_a() {
     // Flipping the high byte of x almost surely breaks the curve equation.
     proof.pi_a.0[0] ^= 0x01;
 
-    let zac      = build_zac(vkey_bytes, one_input_interface());
+    let zac = build_zac(vkey_bytes, one_input_interface());
     let zacproof = ZacProofFile::new_groth16(zac.file_hash, Curve::Bn128, 0, proof, vec![x_le]);
 
     let err = verify(&zac, &zacproof).unwrap_err();
@@ -176,8 +182,9 @@ fn verify_rejects_non_canonical_public_input() {
     // and the verifier might accept a value the prover never claimed.
     let non_canonical = [0xFFu8; 32];
 
-    let zac      = build_zac(vkey_bytes, one_input_interface());
-    let zacproof = ZacProofFile::new_groth16(zac.file_hash, Curve::Bn128, 0, proof, vec![non_canonical]);
+    let zac = build_zac(vkey_bytes, one_input_interface());
+    let zacproof =
+        ZacProofFile::new_groth16(zac.file_hash, Curve::Bn128, 0, proof, vec![non_canonical]);
 
     let err = verify(&zac, &zacproof).unwrap_err();
     assert!(
@@ -194,7 +201,7 @@ fn verify_rejects_identity_proof_point() {
     // here; is_zero adds defense in depth.
     proof.pi_c.0 = [0u8; 64];
 
-    let zac      = build_zac(vkey_bytes, one_input_interface());
+    let zac = build_zac(vkey_bytes, one_input_interface());
     let zacproof = ZacProofFile::new_groth16(zac.file_hash, Curve::Bn128, 0, proof, vec![x_le]);
 
     assert!(verify(&zac, &zacproof).is_err());
@@ -205,7 +212,9 @@ fn verify_rejects_identity_proof_point() {
 #[test]
 fn proof_parser_rejects_reserved_flag_bits() {
     let mut bytes = ZacProofFile::new_groth16(
-        [0u8; 32], Curve::Bn128, 0,
+        [0u8; 32],
+        Curve::Bn128,
+        0,
         Groth16ProofBytes {
             pi_a: G1Bytes([0u8; 64]),
             pi_b: G2Bytes([0u8; 128]),
@@ -236,13 +245,13 @@ fn proof_parser_rejects_oversized_public_count() {
     let mut bytes = vec![0u8; 56];
     bytes[0..4].copy_from_slice(b"ZAP!");
     bytes[4..6].copy_from_slice(&0x0100u16.to_le_bytes()); // v1.0
-    bytes[6..8].copy_from_slice(&0u16.to_le_bytes());      // flags = 0
-    bytes[8..40].copy_from_slice(&[0u8; 32]);              // zac_hash
-    bytes[40] = 0x01;                                       // protocol = Groth16
-    bytes[41] = 0x01;                                       // curve = BN128
-    bytes[42..50].copy_from_slice(&0u64.to_le_bytes());     // timestamp
+    bytes[6..8].copy_from_slice(&0u16.to_le_bytes()); // flags = 0
+    bytes[8..40].copy_from_slice(&[0u8; 32]); // zac_hash
+    bytes[40] = 0x01; // protocol = Groth16
+    bytes[41] = 0x01; // curve = BN128
+    bytes[42..50].copy_from_slice(&0u64.to_le_bytes()); // timestamp
     bytes[50..52].copy_from_slice(&u16::MAX.to_le_bytes()); // public_count = 65535 (> 4096)
-    // CRC32 must be valid for the parser to reach the public_count check.
+                                                            // CRC32 must be valid for the parser to reach the public_count check.
     let crc = crc32fast_hash(&bytes[..bytes.len() - 4]);
     let len = bytes.len();
     bytes[len - 4..].copy_from_slice(&crc.to_le_bytes());
@@ -257,7 +266,9 @@ fn proof_parser_rejects_oversized_public_count() {
 #[test]
 fn proof_parser_rejects_unknown_curve_byte() {
     let mut bytes = ZacProofFile::new_groth16(
-        [0u8; 32], Curve::Bn128, 0,
+        [0u8; 32],
+        Curve::Bn128,
+        0,
         Groth16ProofBytes {
             pi_a: G1Bytes([0u8; 64]),
             pi_b: G2Bytes([0u8; 128]),
@@ -282,7 +293,9 @@ fn parser_rejects_old_zero_magic() {
     // now expects ZAC! / ZAP!. A producer stuck on the old form should
     // be rejected outright, not silently parsed under v1.0 semantics.
     let mut bytes = ZacProofFile::new_groth16(
-        [0u8; 32], Curve::Bn128, 0,
+        [0u8; 32],
+        Curve::Bn128,
+        0,
         Groth16ProofBytes {
             pi_a: G1Bytes([0u8; 64]),
             pi_b: G2Bytes([0u8; 128]),

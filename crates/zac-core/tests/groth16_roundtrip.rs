@@ -8,21 +8,25 @@
 use ark_ec::AffineRepr;
 use ark_ff::{BigInteger, PrimeField};
 use ark_groth16::{Groth16, Proof, VerifyingKey};
-use ark_relations::{lc, r1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisError, Variable}};
+use ark_relations::{
+    lc,
+    r1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisError, Variable},
+};
 use ark_snark::SNARK as _;
 use rand::rngs::OsRng;
 use zac_core::{
     types::{Curve, InterfaceSection, MetaSection, SignalDef, ZacFlags},
     verify,
     zac_proof::{
-        G1Bytes, G1BytesBls, G2Bytes, G2BytesBls,
-        Groth16ProofBytes, Groth16ProofBytesBls12381,
+        G1Bytes, G1BytesBls, G2Bytes, G2BytesBls, Groth16ProofBytes, Groth16ProofBytesBls12381,
     },
     ZacFile, ZacProofFile,
 };
 
 // One-public-input circuit:  pub x == priv x.
-struct EqualCircuit<F: PrimeField> { x: F }
+struct EqualCircuit<F: PrimeField> {
+    x: F,
+}
 impl<F: PrimeField> ConstraintSynthesizer<F> for EqualCircuit<F> {
     fn generate_constraints(self, cs: ConstraintSystemRef<F>) -> Result<(), SynthesisError> {
         let p = cs.new_input_variable(|| Ok(self.x))?;
@@ -34,29 +38,33 @@ impl<F: PrimeField> ConstraintSynthesizer<F> for EqualCircuit<F> {
 
 fn one_input_interface() -> InterfaceSection {
     InterfaceSection {
-        public_inputs:  vec![SignalDef { name: "x".into(), kind: "field".into(), index: Some(0) }],
+        public_inputs: vec![SignalDef {
+            name: "x".into(),
+            kind: "field".into(),
+            index: Some(0),
+        }],
         private_inputs: vec![],
-        outputs:        vec![],
-        constraints:    1,
-        wires:          3,
+        outputs: vec![],
+        constraints: 1,
+        wires: 3,
     }
 }
 
 fn meta(curve: &str) -> MetaSection {
     MetaSection {
-        name:             "rt".into(),
-        version:          "1.0.0".into(),
-        protocol:         "groth16".into(),
-        curve:            curve.into(),
-        compiler:         "test".into(),
+        name: "rt".into(),
+        version: "1.0.0".into(),
+        protocol: "groth16".into(),
+        curve: curve.into(),
+        compiler: "test".into(),
         compiler_version: "0.0".into(),
-        created_at:       0,
-        r1cs_hash:        "0x0".into(),
-        author:           None,
-        description:      None,
-        wasm_url:         None,
-        wasm_hash:        None,
-        vk_fingerprint:   None,
+        created_at: 0,
+        r1cs_hash: "0x0".into(),
+        author: None,
+        description: None,
+        wasm_url: None,
+        wasm_hash: None,
+        vk_fingerprint: None,
     }
 }
 
@@ -85,13 +93,14 @@ fn groth16_bn254_roundtrip() {
     let x = Fr::from(7u64);
     let mut rng = OsRng;
     let (pk, vk) = Groth16::<Bn254>::circuit_specific_setup(EqualCircuit { x }, &mut rng).unwrap();
-    let proof    = Groth16::<Bn254>::prove(&pk, EqualCircuit { x }, &mut rng).unwrap();
+    let proof = Groth16::<Bn254>::prove(&pk, EqualCircuit { x }, &mut rng).unwrap();
 
     // Encode VK to ZAC binary layout (BN254: 64-byte G1, 128-byte G2)
     let vkey_bytes = encode_bn254_vk(&vk);
 
     let zac_file = ZacFile {
-        version_major: 1, version_minor: 0,
+        version_major: 1,
+        version_minor: 0,
         flags: ZacFlags::HAS_VKEY,
         meta: meta("bn128"),
         interface: one_input_interface(),
@@ -99,21 +108,32 @@ fn groth16_bn254_roundtrip() {
         wasm_bytes: None,
         file_hash: [0u8; 32],
     };
-    let bytes  = zac_file.to_bytes().unwrap();
+    let bytes = zac_file.to_bytes().unwrap();
     let parsed = ZacFile::parse(&bytes).unwrap();
 
     let proof_bytes = encode_bn254_proof(&proof);
     let zacproof = ZacProofFile::new_groth16(
-        parsed.file_hash, Curve::Bn128, 0, proof_bytes, vec![fr_le(x)],
+        parsed.file_hash,
+        Curve::Bn128,
+        0,
+        proof_bytes,
+        vec![fr_le(x)],
     );
 
     verify(&parsed, &zacproof).expect("BN254 roundtrip verify");
 
     // Negative: tamper a public signal to a different (still canonical) value.
     let bad = ZacProofFile::new_groth16(
-        parsed.file_hash, Curve::Bn128, 0, encode_bn254_proof(&proof), vec![fr_le(Fr::from(8u64))],
+        parsed.file_hash,
+        Curve::Bn128,
+        0,
+        encode_bn254_proof(&proof),
+        vec![fr_le(Fr::from(8u64))],
     );
-    assert!(verify(&parsed, &bad).is_err(), "wrong public input must fail");
+    assert!(
+        verify(&parsed, &bad).is_err(),
+        "wrong public input must fail"
+    );
 }
 
 fn encode_bn254_vk(vk: &VerifyingKey<ark_bn254::Bn254>) -> Vec<u8> {
@@ -123,7 +143,9 @@ fn encode_bn254_vk(vk: &VerifyingKey<ark_bn254::Bn254>) -> Vec<u8> {
     out.extend_from_slice(&g2_128(&vk.gamma_g2));
     out.extend_from_slice(&g2_128(&vk.delta_g2));
     out.extend_from_slice(&(vk.gamma_abc_g1.len() as u32).to_le_bytes());
-    for ic in &vk.gamma_abc_g1 { out.extend_from_slice(&g1_64(ic)); }
+    for ic in &vk.gamma_abc_g1 {
+        out.extend_from_slice(&g1_64(ic));
+    }
     out
 }
 
@@ -161,12 +183,14 @@ fn groth16_bls12_381_roundtrip() {
 
     let x = Fr::from(9u64);
     let mut rng = OsRng;
-    let (pk, vk) = Groth16::<Bls12_381>::circuit_specific_setup(EqualCircuit { x }, &mut rng).unwrap();
-    let proof    = Groth16::<Bls12_381>::prove(&pk, EqualCircuit { x }, &mut rng).unwrap();
+    let (pk, vk) =
+        Groth16::<Bls12_381>::circuit_specific_setup(EqualCircuit { x }, &mut rng).unwrap();
+    let proof = Groth16::<Bls12_381>::prove(&pk, EqualCircuit { x }, &mut rng).unwrap();
 
     let vkey_bytes = encode_bls12_381_vk(&vk);
     let zac_file = ZacFile {
-        version_major: 1, version_minor: 0,
+        version_major: 1,
+        version_minor: 0,
         flags: ZacFlags::HAS_VKEY,
         meta: meta("bls12_381"),
         interface: one_input_interface(),
@@ -174,13 +198,11 @@ fn groth16_bls12_381_roundtrip() {
         wasm_bytes: None,
         file_hash: [0u8; 32],
     };
-    let bytes  = zac_file.to_bytes().unwrap();
+    let bytes = zac_file.to_bytes().unwrap();
     let parsed = ZacFile::parse(&bytes).unwrap();
 
     let proof_bytes = encode_bls12_381_proof(&proof);
-    let zacproof = ZacProofFile::new_groth16_bls(
-        parsed.file_hash, 0, proof_bytes, vec![fr_le(x)],
-    );
+    let zacproof = ZacProofFile::new_groth16_bls(parsed.file_hash, 0, proof_bytes, vec![fr_le(x)]);
 
     verify(&parsed, &zacproof).expect("BLS12-381 roundtrip verify");
 }
@@ -192,7 +214,9 @@ fn encode_bls12_381_vk(vk: &VerifyingKey<ark_bls12_381::Bls12_381>) -> Vec<u8> {
     out.extend_from_slice(&g2_192(&vk.gamma_g2));
     out.extend_from_slice(&g2_192(&vk.delta_g2));
     out.extend_from_slice(&(vk.gamma_abc_g1.len() as u32).to_le_bytes());
-    for ic in &vk.gamma_abc_g1 { out.extend_from_slice(&g1_96(ic)); }
+    for ic in &vk.gamma_abc_g1 {
+        out.extend_from_slice(&g1_96(ic));
+    }
     out
 }
 

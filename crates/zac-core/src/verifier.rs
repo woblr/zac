@@ -23,25 +23,28 @@ pub fn verify(zac: &ZacFile, proof_file: &ZacProofFile) -> ZacResult<()> {
     }
 
     let circuit_protocol = zac.meta.protocol()?;
-    let circuit_curve    = zac.meta.curve()?;
+    let circuit_curve = zac.meta.curve()?;
 
     if proof_file.protocol != circuit_protocol {
         return Err(ZacError::ProtocolMismatch {
-            proof:   proof_file.protocol,
+            proof: proof_file.protocol,
             circuit: circuit_protocol,
         });
     }
     if proof_file.curve != circuit_curve {
         return Err(ZacError::CurveMismatch {
-            proof:   proof_file.curve,
+            proof: proof_file.curve,
             circuit: circuit_curve,
         });
     }
 
     let expected = zac.interface.public_input_count();
-    let actual   = proof_file.public_signal_count();
+    let actual = proof_file.public_signal_count();
     if actual != expected {
-        return Err(ZacError::InputCountMismatch { proof: actual, interface: expected });
+        return Err(ZacError::InputCountMismatch {
+            proof: actual,
+            interface: expected,
+        });
     }
 
     if let Some(declared) = zac.meta.vk_fingerprint.as_deref() {
@@ -67,20 +70,22 @@ pub fn verify(zac: &ZacFile, proof_file: &ZacProofFile) -> ZacResult<()> {
 }
 
 fn dispatch_verify(
-    protocol:      Protocol,
-    curve:         Curve,
-    vkey_bytes:    &[u8],
-    proof:         &ProofData,
+    protocol: Protocol,
+    curve: Curve,
+    vkey_bytes: &[u8],
+    proof: &ProofData,
     public_inputs: &[[u8; 32]],
 ) -> ZacResult<bool> {
-    use crate::protocols::groth16::{bn254, bls12_381};
+    use crate::protocols::groth16::{bls12_381, bn254};
 
     match (protocol, curve, proof) {
-        (Protocol::Groth16, Curve::Bn128, ProofData::Groth16(raw)) =>
-            bn254::verify_bytes(vkey_bytes, raw, public_inputs),
+        (Protocol::Groth16, Curve::Bn128, ProofData::Groth16(raw)) => {
+            bn254::verify_bytes(vkey_bytes, raw, public_inputs)
+        }
 
-        (Protocol::Groth16, Curve::Bls12_381, ProofData::Groth16Bls12381(raw)) =>
-            bls12_381::verify_bytes(vkey_bytes, raw, public_inputs),
+        (Protocol::Groth16, Curve::Bls12_381, ProofData::Groth16Bls12381(raw)) => {
+            bls12_381::verify_bytes(vkey_bytes, raw, public_inputs)
+        }
 
         (Protocol::Halo2, _, _) => Err(ZacError::MissingSection {
             section_type: "Halo2 verification requires the zac-halo2 crate".into(),

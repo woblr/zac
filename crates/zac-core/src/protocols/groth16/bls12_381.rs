@@ -8,7 +8,9 @@ use std::{
 use ark_bls12_381::{Bls12_381, Fq, Fq2, Fr, G1Affine, G2Affine};
 use ark_ec::AffineRepr;
 use ark_ff::{BigInteger, PrimeField};
-use ark_groth16::{prepare_verifying_key, Groth16, PreparedVerifyingKey, Proof, ProvingKey, VerifyingKey};
+use ark_groth16::{
+    prepare_verifying_key, Groth16, PreparedVerifyingKey, Proof, ProvingKey, VerifyingKey,
+};
 use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisError};
 use ark_serialize::CanonicalDeserialize;
 use ark_snark::SNARK as _;
@@ -18,9 +20,9 @@ use sha2::{Digest, Sha256};
 use crate::{
     error::{ZacError, ZacResult},
     protocols::groth16::zkey::{
-        read_g1_batch, read_g2_batch, Groth16Header, WtnsFile, ZkeyFile,
-        SECTION_G16_HEADER, SECTION_IC, SECTION_POINTS_A, SECTION_POINTS_B1,
-        SECTION_POINTS_B2, SECTION_POINTS_C, SECTION_POINTS_H,
+        read_g1_batch, read_g2_batch, Groth16Header, WtnsFile, ZkeyFile, SECTION_G16_HEADER,
+        SECTION_IC, SECTION_POINTS_A, SECTION_POINTS_B1, SECTION_POINTS_B2, SECTION_POINTS_C,
+        SECTION_POINTS_H,
     },
     zac_proof::{G1BytesBls, G2BytesBls, Groth16ProofBytesBls12381},
 };
@@ -33,26 +35,38 @@ fn parse_fq48(b: &[u8; 48]) -> Fq {
 
 fn validate_g1(p: G1Affine, label: &'static str) -> ZacResult<G1Affine> {
     if !p.is_on_curve() {
-        return Err(ZacError::PointDeserialize(format!("{label} not on curve (BLS12-381)")));
+        return Err(ZacError::PointDeserialize(format!(
+            "{label} not on curve (BLS12-381)"
+        )));
     }
     if p.is_zero() {
-        return Err(ZacError::PointDeserialize(format!("{label} is identity (BLS12-381)")));
+        return Err(ZacError::PointDeserialize(format!(
+            "{label} is identity (BLS12-381)"
+        )));
     }
     if !p.is_in_correct_subgroup_assuming_on_curve() {
-        return Err(ZacError::PointDeserialize(format!("{label} not in prime-order subgroup (BLS12-381)")));
+        return Err(ZacError::PointDeserialize(format!(
+            "{label} not in prime-order subgroup (BLS12-381)"
+        )));
     }
     Ok(p)
 }
 
 fn validate_g2(p: G2Affine, label: &'static str) -> ZacResult<G2Affine> {
     if !p.is_on_curve() {
-        return Err(ZacError::PointDeserialize(format!("{label} not on curve (BLS12-381)")));
+        return Err(ZacError::PointDeserialize(format!(
+            "{label} not on curve (BLS12-381)"
+        )));
     }
     if p.is_zero() {
-        return Err(ZacError::PointDeserialize(format!("{label} is identity (BLS12-381)")));
+        return Err(ZacError::PointDeserialize(format!(
+            "{label} is identity (BLS12-381)"
+        )));
     }
     if !p.is_in_correct_subgroup_assuming_on_curve() {
-        return Err(ZacError::PointDeserialize(format!("{label} not in prime-order subgroup (BLS12-381)")));
+        return Err(ZacError::PointDeserialize(format!(
+            "{label} not in prime-order subgroup (BLS12-381)"
+        )));
     }
     Ok(p)
 }
@@ -68,18 +82,29 @@ pub fn parse_g2(b: &G2BytesBls) -> ZacResult<G2Affine> {
     let x1 = parse_fq48(b.0[48..96].try_into().unwrap());
     let y0 = parse_fq48(b.0[96..144].try_into().unwrap());
     let y1 = parse_fq48(b.0[144..192].try_into().unwrap());
-    validate_g2(G2Affine::new_unchecked(Fq2::new(x0, x1), Fq2::new(y0, y1)), "G2")
+    validate_g2(
+        G2Affine::new_unchecked(Fq2::new(x0, x1), Fq2::new(y0, y1)),
+        "G2",
+    )
 }
 
 fn parse_g1_at(data: &[u8], offset: usize) -> ZacResult<G1Affine> {
-    if data.len() < offset + 96 { return Err(ZacError::UnexpectedEof { offset: offset + 96 }); }
+    if data.len() < offset + 96 {
+        return Err(ZacError::UnexpectedEof {
+            offset: offset + 96,
+        });
+    }
     let mut buf = [0u8; 96];
     buf.copy_from_slice(&data[offset..offset + 96]);
     parse_g1(&G1BytesBls(buf))
 }
 
 fn parse_g2_at(data: &[u8], offset: usize) -> ZacResult<G2Affine> {
-    if data.len() < offset + 192 { return Err(ZacError::UnexpectedEof { offset: offset + 192 }); }
+    if data.len() < offset + 192 {
+        return Err(ZacError::UnexpectedEof {
+            offset: offset + 192,
+        });
+    }
     let mut buf = [0u8; 192];
     buf.copy_from_slice(&data[offset..offset + 192]);
     parse_g2(&G2BytesBls(buf))
@@ -92,30 +117,48 @@ fn parse_g2_at(data: &[u8], offset: usize) -> ZacResult<G2Affine> {
 
 pub fn parse_vkey(data: &[u8]) -> ZacResult<VerifyingKey<Bls12_381>> {
     let min = 96 + 192 * 3 + 4;
-    if data.len() < min { return Err(ZacError::UnexpectedEof { offset: min }); }
+    if data.len() < min {
+        return Err(ZacError::UnexpectedEof { offset: min });
+    }
 
     let mut c = 0usize;
-    let alpha_g1 = parse_g1_at(data, c)?; c += 96;
-    let beta_g2  = parse_g2_at(data, c)?; c += 192;
-    let gamma_g2 = parse_g2_at(data, c)?; c += 192;
-    let delta_g2 = parse_g2_at(data, c)?; c += 192;
+    let alpha_g1 = parse_g1_at(data, c)?;
+    c += 96;
+    let beta_g2 = parse_g2_at(data, c)?;
+    c += 192;
+    let gamma_g2 = parse_g2_at(data, c)?;
+    c += 192;
+    let delta_g2 = parse_g2_at(data, c)?;
+    c += 192;
 
     let ic_len = u32::from_le_bytes(data[c..c + 4].try_into().unwrap()) as usize;
     c += 4;
 
     if data.len() < c + ic_len * 96 {
-        return Err(ZacError::UnexpectedEof { offset: c + ic_len * 96 });
+        return Err(ZacError::UnexpectedEof {
+            offset: c + ic_len * 96,
+        });
     }
     let mut gamma_abc_g1 = Vec::with_capacity(ic_len);
-    for _ in 0..ic_len { gamma_abc_g1.push(parse_g1_at(data, c)?); c += 96; }
+    for _ in 0..ic_len {
+        gamma_abc_g1.push(parse_g1_at(data, c)?);
+        c += 96;
+    }
 
-    Ok(VerifyingKey { alpha_g1, beta_g2, gamma_g2, delta_g2, gamma_abc_g1 })
+    Ok(VerifyingKey {
+        alpha_g1,
+        beta_g2,
+        gamma_g2,
+        delta_g2,
+        gamma_abc_g1,
+    })
 }
 
 // ── Verification ──────────────────────────────────────────────────────────────
 
 fn pvk_cache() -> &'static Mutex<HashMap<[u8; 32], PreparedVerifyingKey<Bls12_381>>> {
-    static CACHE: OnceLock<Mutex<HashMap<[u8; 32], PreparedVerifyingKey<Bls12_381>>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<[u8; 32], PreparedVerifyingKey<Bls12_381>>>> =
+        OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -127,15 +170,15 @@ fn get_or_build_pvk(vkey_data: &[u8]) -> ZacResult<PreparedVerifyingKey<Bls12_38
             return Ok(p.clone());
         }
     }
-    let vk  = parse_vkey(vkey_data)?;
+    let vk = parse_vkey(vkey_data)?;
     let pvk = prepare_verifying_key(&vk);
     let mut cache = pvk_cache().lock().unwrap_or_else(|e| e.into_inner());
     Ok(cache.entry(key).or_insert(pvk).clone())
 }
 
 pub fn verify_bytes(
-    vkey_data:     &[u8],
-    proof_raw:     &Groth16ProofBytesBls12381,
+    vkey_data: &[u8],
+    proof_raw: &Groth16ProofBytesBls12381,
     public_inputs: &[[u8; 32]],
 ) -> ZacResult<bool> {
     let pvk = get_or_build_pvk(vkey_data)?;
@@ -146,15 +189,16 @@ pub fn verify_bytes(
         c: parse_g1(&proof_raw.pi_c)?,
     };
     // Canonical decode: reject 32-byte LE values that are >= Fr modulus.
-    let public: Vec<Fr> = public_inputs.iter()
+    let public: Vec<Fr> = public_inputs
+        .iter()
         .map(|b| {
-            Fr::deserialize_compressed(&b[..])
-                .map_err(|e| ZacError::PointDeserialize(format!("non-canonical Fr public input: {e}")))
+            Fr::deserialize_compressed(&b[..]).map_err(|e| {
+                ZacError::PointDeserialize(format!("non-canonical Fr public input: {e}"))
+            })
         })
         .collect::<ZacResult<Vec<_>>>()?;
 
-    Groth16::<Bls12_381>::verify_proof(&pvk, &proof, &public)
-        .map_err(|_| ZacError::InvalidProof)
+    Groth16::<Bls12_381>::verify_proof(&pvk, &proof, &public).map_err(|_| ZacError::InvalidProof)
 }
 
 // ── ProvingKey reconstruction ─────────────────────────────────────────────────
@@ -173,20 +217,32 @@ fn g2_from_48x4(coords: [&[u8]; 4]) -> ZacResult<G2Affine> {
     let x1 = Fq::from_be_bytes_mod_order(coords[1]);
     let y0 = Fq::from_be_bytes_mod_order(coords[2]);
     let y1 = Fq::from_be_bytes_mod_order(coords[3]);
-    validate_g2(G2Affine::new_unchecked(Fq2::new(x0, x1), Fq2::new(y0, y1)), "G2 (.zkey)")
+    validate_g2(
+        G2Affine::new_unchecked(Fq2::new(x0, x1), Fq2::new(y0, y1)),
+        "G2 (.zkey)",
+    )
 }
 
 fn g1_batch(raw: &[Vec<u8>], count: usize) -> ZacResult<Vec<G1Affine>> {
-    (0..count).map(|i| {
-        // Each entry is exactly n8q bytes (48 for BLS12-381) — no truncation.
-        g1_from_48(&raw[i * 2], &raw[i * 2 + 1])
-    }).collect()
+    (0..count)
+        .map(|i| {
+            // Each entry is exactly n8q bytes (48 for BLS12-381) — no truncation.
+            g1_from_48(&raw[i * 2], &raw[i * 2 + 1])
+        })
+        .collect()
 }
 
 fn g2_batch(raw: &[Vec<u8>], count: usize) -> ZacResult<Vec<G2Affine>> {
-    (0..count).map(|i| {
-        g2_from_48x4([&raw[i*4], &raw[i*4+1], &raw[i*4+2], &raw[i*4+3]])
-    }).collect()
+    (0..count)
+        .map(|i| {
+            g2_from_48x4([
+                &raw[i * 4],
+                &raw[i * 4 + 1],
+                &raw[i * 4 + 2],
+                &raw[i * 4 + 3],
+            ])
+        })
+        .collect()
 }
 
 fn g1_from_hdr(bytes: &[u8], n8q: usize) -> ZacResult<G1Affine> {
@@ -195,49 +251,53 @@ fn g1_from_hdr(bytes: &[u8], n8q: usize) -> ZacResult<G1Affine> {
 
 fn g2_from_hdr(bytes: &[u8], n8q: usize) -> ZacResult<G2Affine> {
     g2_from_48x4([
-        &bytes[0       ..    n8q],
-        &bytes[n8q     ..2 * n8q],
-        &bytes[2 * n8q ..3 * n8q],
-        &bytes[3 * n8q ..4 * n8q],
+        &bytes[0..n8q],
+        &bytes[n8q..2 * n8q],
+        &bytes[2 * n8q..3 * n8q],
+        &bytes[3 * n8q..4 * n8q],
     ])
 }
 
 pub fn build_proving_key(zkey: &ZkeyFile) -> ZacResult<ProvingKey<Bls12_381>> {
-    let hdr      = Groth16Header::parse(zkey.get(SECTION_G16_HEADER)?)?;
-    let n8q      = hdr.n8q;
-    let n_vars   = hdr.n_vars as usize;
+    let hdr = Groth16Header::parse(zkey.get(SECTION_G16_HEADER)?)?;
+    let n8q = hdr.n8q;
+    let n_vars = hdr.n_vars as usize;
     let n_public = hdr.n_public as usize;
     let ic_count = n_public + 1;
 
-    let ic_raw       = read_g1_batch(zkey.get(SECTION_IC)?, n8q, ic_count)?;
+    let ic_raw = read_g1_batch(zkey.get(SECTION_IC)?, n8q, ic_count)?;
     let gamma_abc_g1 = g1_batch(&ic_raw, ic_count)?;
 
     let vk = VerifyingKey::<Bls12_381> {
-        alpha_g1:    g1_from_hdr(&hdr.alpha1_bytes, n8q)?,
-        beta_g2:     g2_from_hdr(&hdr.beta2_bytes,  n8q)?,
-        gamma_g2:    g2_from_hdr(&hdr.gamma2_bytes, n8q)?,
-        delta_g2:    g2_from_hdr(&hdr.delta2_bytes, n8q)?,
+        alpha_g1: g1_from_hdr(&hdr.alpha1_bytes, n8q)?,
+        beta_g2: g2_from_hdr(&hdr.beta2_bytes, n8q)?,
+        gamma_g2: g2_from_hdr(&hdr.gamma2_bytes, n8q)?,
+        delta_g2: g2_from_hdr(&hdr.delta2_bytes, n8q)?,
         gamma_abc_g1,
     };
 
     let load_g1 = |sec: u32, n: usize| -> ZacResult<Vec<G1Affine>> {
-        if n == 0 { return Ok(vec![]); }
+        if n == 0 {
+            return Ok(vec![]);
+        }
         g1_batch(&read_g1_batch(zkey.get(sec)?, n8q, n)?, n)
     };
     let load_g2 = |sec: u32, n: usize| -> ZacResult<Vec<G2Affine>> {
-        if n == 0 { return Ok(vec![]); }
+        if n == 0 {
+            return Ok(vec![]);
+        }
         g2_batch(&read_g2_batch(zkey.get(sec)?, n8q, n)?, n)
     };
 
     Ok(ProvingKey {
         vk,
-        beta_g1:    g1_from_hdr(&hdr.beta1_bytes,  n8q)?,
-        delta_g1:   g1_from_hdr(&hdr.delta1_bytes, n8q)?,
-        a_query:    load_g1(SECTION_POINTS_A,  n_vars)?,
+        beta_g1: g1_from_hdr(&hdr.beta1_bytes, n8q)?,
+        delta_g1: g1_from_hdr(&hdr.delta1_bytes, n8q)?,
+        a_query: load_g1(SECTION_POINTS_A, n_vars)?,
         b_g1_query: load_g1(SECTION_POINTS_B1, n_vars)?,
         b_g2_query: load_g2(SECTION_POINTS_B2, n_vars)?,
-        l_query:    load_g1(SECTION_POINTS_C,  n_vars.saturating_sub(n_public + 1))?,
-        h_query:    load_g1(SECTION_POINTS_H,  hdr.domain_size as usize)?,
+        l_query: load_g1(SECTION_POINTS_C, n_vars.saturating_sub(n_public + 1))?,
+        h_query: load_g1(SECTION_POINTS_H, hdr.domain_size as usize)?,
     })
 }
 
@@ -247,9 +307,9 @@ use crate::protocols::groth16::zkey::{Matrix, R1csCoeffs};
 use ark_relations::r1cs::{LinearCombination, Variable};
 
 struct CircomCircuit {
-    witness:  Vec<Fr>,
+    witness: Vec<Fr>,
     n_public: usize,
-    r1cs:     Option<R1csCoeffs>,
+    r1cs: Option<R1csCoeffs>,
 }
 
 impl ConstraintSynthesizer<Fr> for CircomCircuit {
@@ -258,8 +318,8 @@ impl ConstraintSynthesizer<Fr> for CircomCircuit {
         let mut vars: Vec<Variable> = Vec::with_capacity(w.len());
         vars.push(Variable::One);
 
-        for i in 1..w.len() {
-            let val = w[i];
+        for (i, val) in w.iter().enumerate().skip(1) {
+            let val = *val;
             let var = if i <= self.n_public {
                 cs.new_input_variable(|| Ok(val))?
             } else {
@@ -269,16 +329,21 @@ impl ConstraintSynthesizer<Fr> for CircomCircuit {
         }
 
         if let Some(r1cs) = self.r1cs {
-            let n = r1cs.coeffs.iter().map(|c| c.constraint).max()
-                .map(|m| m as usize + 1).unwrap_or(0);
+            let n = r1cs
+                .coeffs
+                .iter()
+                .map(|c| c.constraint)
+                .max()
+                .map(|m| m as usize + 1)
+                .unwrap_or(0);
             let mut a_lcs = vec![LinearCombination::zero(); n];
             let mut b_lcs = vec![LinearCombination::zero(); n];
             let mut c_lcs = vec![LinearCombination::zero(); n];
 
             for coeff in &r1cs.coeffs {
-                let ci  = coeff.constraint as usize;
+                let ci = coeff.constraint as usize;
                 let sig = coeff.signal as usize;
-                let fr  = Fr::from_le_bytes_mod_order(&coeff.value);
+                let fr = Fr::from_le_bytes_mod_order(&coeff.value);
                 // Out-of-range signal: see bn254.rs for why this must error rather than skip.
                 let var = *vars.get(sig).ok_or(SynthesisError::AssignmentMissing)?;
                 match coeff.matrix {
@@ -296,16 +361,26 @@ impl ConstraintSynthesizer<Fr> for CircomCircuit {
 }
 
 pub fn prove(
-    pk:       &ProvingKey<Bls12_381>,
-    wtns:     &WtnsFile,
+    pk: &ProvingKey<Bls12_381>,
+    wtns: &WtnsFile,
     n_public: usize,
-    r1cs:     Option<R1csCoeffs>,
+    r1cs: Option<R1csCoeffs>,
 ) -> ZacResult<Proof<Bls12_381>> {
-    let witness: Vec<Fr> = wtns.witness.iter()
+    let witness: Vec<Fr> = wtns
+        .witness
+        .iter()
         .map(|b| Fr::from_le_bytes_mod_order(b))
         .collect();
-    Groth16::<Bls12_381>::prove(pk, CircomCircuit { witness, n_public, r1cs }, &mut OsRng)
-        .map_err(|e| ZacError::PointDeserialize(format!("prove: {e:?}")))
+    Groth16::<Bls12_381>::prove(
+        pk,
+        CircomCircuit {
+            witness,
+            n_public,
+            r1cs,
+        },
+        &mut OsRng,
+    )
+    .map_err(|e| ZacError::PointDeserialize(format!("prove: {e:?}")))
 }
 
 // ── Proof → bytes ─────────────────────────────────────────────────────────────
@@ -347,4 +422,3 @@ pub fn proof_to_bytes(proof: &Proof<Bls12_381>) -> ZacResult<Groth16ProofBytesBl
         pi_c: g1_to_bytes48(&proof.c),
     })
 }
-

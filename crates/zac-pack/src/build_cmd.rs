@@ -9,9 +9,7 @@ use clap::Args;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use zac_core::{
-    types::{
-        InterfaceSection, MetaSection, ZacFlags,
-    },
+    types::{InterfaceSection, MetaSection, ZacFlags},
     ZacFile,
 };
 
@@ -64,16 +62,16 @@ pub struct BuildArgs {
 
 #[derive(Deserialize)]
 struct SnarkjsVkey {
-    protocol:   String,
-    curve:      String,
+    protocol: String,
+    curve: String,
     #[serde(rename = "nPublic")]
-    n_public:   u32,
+    n_public: u32,
     vk_alpha_1: Vec<String>,
-    vk_beta_2:  Vec<Vec<String>>,
+    vk_beta_2: Vec<Vec<String>>,
     vk_gamma_2: Vec<Vec<String>>,
     vk_delta_2: Vec<Vec<String>>,
     #[serde(rename = "IC")]
-    ic:         Vec<Vec<String>>,
+    ic: Vec<Vec<String>>,
 }
 
 // ── Decimal-string → big-endian Fq encodings (per curve) ────────────────────
@@ -120,9 +118,9 @@ fn encode_g2_bn(coords: &[Vec<String>]) -> Result<[u8; 128]> {
     if coords.len() < 3 {
         bail!("G2 point needs 3 coord pairs, got {}", coords.len());
     }
-    let x0 = decimal_to_be_fq_bn(coords[0].get(0).context("G2 x.c0 missing")?)?;
+    let x0 = decimal_to_be_fq_bn(coords[0].first().context("G2 x.c0 missing")?)?;
     let x1 = decimal_to_be_fq_bn(coords[0].get(1).context("G2 x.c1 missing")?)?;
-    let y0 = decimal_to_be_fq_bn(coords[1].get(0).context("G2 y.c0 missing")?)?;
+    let y0 = decimal_to_be_fq_bn(coords[1].first().context("G2 y.c0 missing")?)?;
     let y1 = decimal_to_be_fq_bn(coords[1].get(1).context("G2 y.c1 missing")?)?;
     let mut out = [0u8; 128];
     out[0..32].copy_from_slice(&x0);
@@ -150,9 +148,9 @@ fn encode_g2_bls(coords: &[Vec<String>]) -> Result<[u8; 192]> {
     if coords.len() < 3 {
         bail!("G2 point needs 3 coord pairs, got {}", coords.len());
     }
-    let x0 = decimal_to_be_fq_bls(coords[0].get(0).context("G2 x.c0 missing")?)?;
+    let x0 = decimal_to_be_fq_bls(coords[0].first().context("G2 x.c0 missing")?)?;
     let x1 = decimal_to_be_fq_bls(coords[0].get(1).context("G2 x.c1 missing")?)?;
-    let y0 = decimal_to_be_fq_bls(coords[1].get(0).context("G2 y.c0 missing")?)?;
+    let y0 = decimal_to_be_fq_bls(coords[1].first().context("G2 y.c0 missing")?)?;
     let y1 = decimal_to_be_fq_bls(coords[1].get(1).context("G2 y.c1 missing")?)?;
     let mut out = [0u8; 192];
     out[0..48].copy_from_slice(&x0);
@@ -168,10 +166,10 @@ fn serialize_vkey_binary(vk: &SnarkjsVkey, curve: zac_core::types::Curve) -> Res
     use zac_core::types::Curve;
     match curve {
         Curve::Bn128 => {
-            let alpha  = encode_g1_bn(&vk.vk_alpha_1).context("alpha_g1")?;
-            let beta   = encode_g2_bn(&vk.vk_beta_2).context("beta_g2")?;
-            let gamma  = encode_g2_bn(&vk.vk_gamma_2).context("gamma_g2")?;
-            let delta  = encode_g2_bn(&vk.vk_delta_2).context("delta_g2")?;
+            let alpha = encode_g1_bn(&vk.vk_alpha_1).context("alpha_g1")?;
+            let beta = encode_g2_bn(&vk.vk_beta_2).context("beta_g2")?;
+            let gamma = encode_g2_bn(&vk.vk_gamma_2).context("gamma_g2")?;
+            let delta = encode_g2_bn(&vk.vk_delta_2).context("delta_g2")?;
 
             let ic_len = vk.ic.len() as u32;
             let mut ic_bytes = Vec::with_capacity(vk.ic.len() * 64);
@@ -190,10 +188,10 @@ fn serialize_vkey_binary(vk: &SnarkjsVkey, curve: zac_core::types::Curve) -> Res
             Ok(out)
         }
         Curve::Bls12_381 => {
-            let alpha  = encode_g1_bls(&vk.vk_alpha_1).context("alpha_g1")?;
-            let beta   = encode_g2_bls(&vk.vk_beta_2).context("beta_g2")?;
-            let gamma  = encode_g2_bls(&vk.vk_gamma_2).context("gamma_g2")?;
-            let delta  = encode_g2_bls(&vk.vk_delta_2).context("delta_g2")?;
+            let alpha = encode_g1_bls(&vk.vk_alpha_1).context("alpha_g1")?;
+            let beta = encode_g2_bls(&vk.vk_beta_2).context("beta_g2")?;
+            let gamma = encode_g2_bls(&vk.vk_gamma_2).context("gamma_g2")?;
+            let delta = encode_g2_bls(&vk.vk_delta_2).context("delta_g2")?;
 
             let ic_len = vk.ic.len() as u32;
             let mut ic_bytes = Vec::with_capacity(vk.ic.len() * 96);
@@ -222,8 +220,8 @@ fn default_interface(n_public: u32) -> InterfaceSection {
 
     let public_inputs = (0..n_public)
         .map(|i| SignalDef {
-            name:  format!("public_{i}"),
-            kind:  "field".into(),
+            name: format!("public_{i}"),
+            kind: "field".into(),
             index: Some(i),
         })
         .collect();
@@ -231,9 +229,9 @@ fn default_interface(n_public: u32) -> InterfaceSection {
     InterfaceSection {
         public_inputs,
         private_inputs: vec![],
-        outputs:        vec![],
-        constraints:    0,
-        wires:          0,
+        outputs: vec![],
+        constraints: 0,
+        wires: 0,
     }
 }
 
@@ -241,11 +239,11 @@ fn default_interface(n_public: u32) -> InterfaceSection {
 
 pub fn run(args: BuildArgs) -> Result<()> {
     // ── Read inputs ───────────────────────────────────────────────────────────
-    let r1cs_bytes = fs::read(&args.r1cs)
-        .with_context(|| format!("reading r1cs: {}", args.r1cs.display()))?;
-    let wasm_bytes = fs::read(&args.wasm)
-        .with_context(|| format!("reading wasm: {}", args.wasm.display()))?;
-    let vkey_json  = fs::read_to_string(&args.vkey)
+    let r1cs_bytes =
+        fs::read(&args.r1cs).with_context(|| format!("reading r1cs: {}", args.r1cs.display()))?;
+    let wasm_bytes =
+        fs::read(&args.wasm).with_context(|| format!("reading wasm: {}", args.wasm.display()))?;
+    let vkey_json = fs::read_to_string(&args.vkey)
         .with_context(|| format!("reading vkey: {}", args.vkey.display()))?;
 
     // ── Parse vkey.json ───────────────────────────────────────────────────────
@@ -255,21 +253,23 @@ pub fn run(args: BuildArgs) -> Result<()> {
     if snarkjs_vk.protocol.to_lowercase() != args.protocol.to_lowercase() {
         bail!(
             "protocol mismatch: vkey says '{}', you specified '{}'",
-            snarkjs_vk.protocol, args.protocol
+            snarkjs_vk.protocol,
+            args.protocol
         );
     }
     if snarkjs_vk.curve.to_lowercase() != args.curve.to_lowercase() {
         bail!(
             "curve mismatch: vkey says '{}', you specified '{}'",
-            snarkjs_vk.curve, args.curve
+            snarkjs_vk.curve,
+            args.curve
         );
     }
 
     // ── Convert vkey to binary ────────────────────────────────────────────────
     let curve = zac_core::types::Curve::from_str_meta(&snarkjs_vk.curve.to_lowercase())
         .map_err(|e| anyhow::anyhow!("unknown curve in vkey.json: {e}"))?;
-    let vkey_binary = serialize_vkey_binary(&snarkjs_vk, curve)
-        .context("serializing vkey to binary")?;
+    let vkey_binary =
+        serialize_vkey_binary(&snarkjs_vk, curve).context("serializing vkey to binary")?;
 
     // ── Build META ────────────────────────────────────────────────────────────
     let r1cs_hash = format!("0x{}", hex::encode(Sha256::digest(&r1cs_bytes)));
@@ -284,19 +284,19 @@ pub fn run(args: BuildArgs) -> Result<()> {
     let vk_fingerprint = format!("0x{}", hex::encode(Sha256::digest(&vkey_binary)));
 
     let meta = MetaSection {
-        name:             args.name.clone(),
-        version:          "1.0.0".into(),
-        protocol:         args.protocol.to_lowercase(),
-        curve:            snarkjs_vk.curve.to_lowercase(),
-        compiler:         "circom".into(),
+        name: args.name.clone(),
+        version: "1.0.0".into(),
+        protocol: args.protocol.to_lowercase(),
+        curve: snarkjs_vk.curve.to_lowercase(),
+        compiler: "circom".into(),
         compiler_version: args.compiler_version.clone(),
         created_at,
         r1cs_hash,
-        author:           None,
-        description:      None,
-        wasm_url:         None,
-        wasm_hash:        None,
-        vk_fingerprint:   Some(vk_fingerprint),
+        author: None,
+        description: None,
+        wasm_url: None,
+        wasm_hash: None,
+        vk_fingerprint: Some(vk_fingerprint),
     };
 
     // ── Build INTERFACE ───────────────────────────────────────────────────────
@@ -325,9 +325,9 @@ pub fn run(args: BuildArgs) -> Result<()> {
         flags,
         meta,
         interface,
-        vkey_bytes:  vkey_binary,
-        wasm_bytes:  Some(wasm_bytes),
-        file_hash:   [0u8; 32], // recomputed by to_bytes()
+        vkey_bytes: vkey_binary,
+        wasm_bytes: Some(wasm_bytes),
+        file_hash: [0u8; 32], // recomputed by to_bytes()
     };
 
     // ── Serialize + save ──────────────────────────────────────────────────────

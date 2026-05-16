@@ -7,7 +7,7 @@
 //! only place that could have invoked it, and it called the free functions
 //! directly. The trait was deleted as dead code.
 
-pub mod groth16;
-pub mod plonk;
 pub mod fflonk;
+pub mod groth16;
 pub mod halo2;
+pub mod plonk;

@@ -25,16 +25,20 @@ pub struct ProveArgs {
 
 pub fn run(args: ProveArgs) -> Result<()> {
     println!("  loading  {}", args.zac.display());
-    let zac = ZacFile::load(&args.zac)
-        .with_context(|| format!("loading {}", args.zac.display()))?;
+    let zac =
+        ZacFile::load(&args.zac).with_context(|| format!("loading {}", args.zac.display()))?;
 
-    println!("  circuit  : {} ({} / {})", zac.meta.name, zac.meta.protocol, zac.meta.curve);
+    println!(
+        "  circuit  : {} ({} / {})",
+        zac.meta.name, zac.meta.protocol, zac.meta.curve
+    );
     println!("  proving  …");
 
-    let proof_file = prove_from_zkey(&zac, &args.zkey, &args.wtns)
-        .with_context(|| "proof generation failed")?;
+    let proof_file =
+        prove_from_zkey(&zac, &args.zkey, &args.wtns).with_context(|| "proof generation failed")?;
 
-    proof_file.save(&args.output)
+    proof_file
+        .save(&args.output)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
 
     println!();

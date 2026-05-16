@@ -30,32 +30,36 @@ use crate::error::{ZacError, ZacResult};
 
 const MAGIC: &[u8; 4] = b"zkey";
 
-pub const SECTION_ZKEY_TYPE:    u32 = 1;
-pub const SECTION_G16_HEADER:   u32 = 2;
-pub const SECTION_IC:           u32 = 3;
-pub const SECTION_COEFFS:       u32 = 4;
-pub const SECTION_POINTS_A:     u32 = 5;
-pub const SECTION_POINTS_B1:    u32 = 6;
-pub const SECTION_POINTS_B2:    u32 = 7;
-pub const SECTION_POINTS_C:     u32 = 8;
-pub const SECTION_POINTS_H:     u32 = 9;
-pub const SECTION_CONTRIBUTIONS:u32 = 10;
+pub const SECTION_ZKEY_TYPE: u32 = 1;
+pub const SECTION_G16_HEADER: u32 = 2;
+pub const SECTION_IC: u32 = 3;
+pub const SECTION_COEFFS: u32 = 4;
+pub const SECTION_POINTS_A: u32 = 5;
+pub const SECTION_POINTS_B1: u32 = 6;
+pub const SECTION_POINTS_B2: u32 = 7;
+pub const SECTION_POINTS_C: u32 = 8;
+pub const SECTION_POINTS_H: u32 = 9;
+pub const SECTION_CONTRIBUTIONS: u32 = 10;
 
 // ── R1CS coefficient (Section 4) ──────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Matrix { A = 0, B = 1, C = 2 }
+pub enum Matrix {
+    A = 0,
+    B = 1,
+    C = 2,
+}
 
 /// A single non-zero entry in the R1CS matrices A, B, or C.
 #[derive(Debug, Clone)]
 pub struct Coeff {
-    pub matrix:     Matrix,
+    pub matrix: Matrix,
     /// Which R1CS constraint (row).
     pub constraint: u32,
     /// Which witness signal (column / variable index).
-    pub signal:     u32,
+    pub signal: u32,
     /// Field element value, 32-byte little-endian.
-    pub value:      [u8; 32],
+    pub value: [u8; 32],
 }
 
 /// Parsed Section 4 — all R1CS coefficients.
@@ -100,9 +104,11 @@ impl R1csCoeffs {
                 0 => Matrix::A,
                 1 => Matrix::B,
                 2 => Matrix::C,
-                m => return Err(crate::error::ZacError::PointDeserialize(
-                    format!(".zkey: invalid R1CS matrix tag {m} (expected 0=A, 1=B, 2=C)"),
-                )),
+                m => {
+                    return Err(crate::error::ZacError::PointDeserialize(format!(
+                        ".zkey: invalid R1CS matrix tag {m} (expected 0=A, 1=B, 2=C)"
+                    )))
+                }
             };
             off += 4;
 
@@ -115,7 +121,12 @@ impl R1csCoeffs {
             let value = le_slice_to_32(&data[off..off + n8r])?;
             off += n8r;
 
-            coeffs.push(Coeff { matrix, constraint, signal, value });
+            coeffs.push(Coeff {
+                matrix,
+                constraint,
+                signal,
+                value,
+            });
         }
 
         Ok(Self { coeffs })
@@ -128,14 +139,14 @@ impl R1csCoeffs {
 #[derive(Debug)]
 pub struct ZkeySection {
     pub section_type: u32,
-    pub data:         Vec<u8>,
+    pub data: Vec<u8>,
 }
 
 /// All sections from a `.zkey` file keyed by type.
 #[derive(Debug)]
 pub struct ZkeyFile {
-    pub version:  u32,
-    sections:     HashMap<u32, Vec<u8>>,
+    pub version: u32,
+    sections: HashMap<u32, Vec<u8>>,
 }
 
 impl ZkeyFile {
@@ -152,18 +163,20 @@ impl ZkeyFile {
         let mut cur = Cursor::new(bytes);
         cur.set_position(4);
 
-        let version   = cur.read_u32::<LittleEndian>()?;
+        let version = cur.read_u32::<LittleEndian>()?;
         let n_sections = cur.read_u32::<LittleEndian>()?;
 
         let mut sections: HashMap<u32, Vec<u8>> = HashMap::new();
 
         for _ in 0..n_sections {
             let stype = cur.read_u32::<LittleEndian>()?;
-            let size  = cur.read_u64::<LittleEndian>()? as usize;
+            let size = cur.read_u64::<LittleEndian>()? as usize;
             let start = cur.position() as usize;
 
             if bytes.len() < start + size {
-                return Err(ZacError::UnexpectedEof { offset: start + size });
+                return Err(ZacError::UnexpectedEof {
+                    offset: start + size,
+                });
             }
 
             sections.insert(stype, bytes[start..start + size].to_vec());
@@ -182,7 +195,9 @@ impl ZkeyFile {
             })
     }
 
-    pub fn version(&self) -> u32 { self.version }
+    pub fn version(&self) -> u32 {
+        self.version
+    }
 }
 
 // ── Groth16 header ────────────────────────────────────────────────────────────
@@ -191,20 +206,20 @@ impl ZkeyFile {
 #[derive(Debug, Clone)]
 pub struct Groth16Header {
     /// Base field size in bytes (32 for BN254 / BLS12-381).
-    pub n8q:         usize,
+    pub n8q: usize,
     /// Scalar field size in bytes (32).
-    pub n8r:         usize,
-    pub n_vars:      u32,
-    pub n_public:    u32,
+    pub n8r: usize,
+    pub n_vars: u32,
+    pub n_public: u32,
     pub domain_size: u32,
 
     // Key group elements — raw big-endian bytes
-    pub alpha1_bytes: Vec<u8>,  // G1 (2 × n8q)
-    pub beta1_bytes:  Vec<u8>,  // G1
-    pub delta1_bytes: Vec<u8>,  // G1
-    pub beta2_bytes:  Vec<u8>,  // G2 (4 × n8q)
-    pub gamma2_bytes: Vec<u8>,  // G2
-    pub delta2_bytes: Vec<u8>,  // G2
+    pub alpha1_bytes: Vec<u8>, // G1 (2 × n8q)
+    pub beta1_bytes: Vec<u8>,  // G1
+    pub delta1_bytes: Vec<u8>, // G1
+    pub beta2_bytes: Vec<u8>,  // G2 (4 × n8q)
+    pub gamma2_bytes: Vec<u8>, // G2
+    pub delta2_bytes: Vec<u8>, // G2
 }
 
 impl Groth16Header {
@@ -217,23 +232,31 @@ impl Groth16Header {
 
         let n8r = cur.read_u32::<LittleEndian>()? as usize;
         // skip r
-        let _r  = read_bytes(&mut cur, n8r)?;
+        let _r = read_bytes(&mut cur, n8r)?;
 
-        let n_vars      = cur.read_u32::<LittleEndian>()?;
-        let n_public    = cur.read_u32::<LittleEndian>()?;
+        let n_vars = cur.read_u32::<LittleEndian>()?;
+        let n_public = cur.read_u32::<LittleEndian>()?;
         let domain_size = cur.read_u32::<LittleEndian>()?;
 
         let alpha1_bytes = read_bytes(&mut cur, 2 * n8q)?;
-        let beta1_bytes  = read_bytes(&mut cur, 2 * n8q)?;
+        let beta1_bytes = read_bytes(&mut cur, 2 * n8q)?;
         let delta1_bytes = read_bytes(&mut cur, 2 * n8q)?;
-        let beta2_bytes  = read_bytes(&mut cur, 4 * n8q)?;
+        let beta2_bytes = read_bytes(&mut cur, 4 * n8q)?;
         let gamma2_bytes = read_bytes(&mut cur, 4 * n8q)?;
         let delta2_bytes = read_bytes(&mut cur, 4 * n8q)?;
 
         Ok(Self {
-            n8q, n8r, n_vars, n_public, domain_size,
-            alpha1_bytes, beta1_bytes, delta1_bytes,
-            beta2_bytes, gamma2_bytes, delta2_bytes,
+            n8q,
+            n8r,
+            n_vars,
+            n_public,
+            domain_size,
+            alpha1_bytes,
+            beta1_bytes,
+            delta1_bytes,
+            beta2_bytes,
+            gamma2_bytes,
+            delta2_bytes,
         })
     }
 }
@@ -247,7 +270,9 @@ impl Groth16Header {
 pub fn read_g1_batch(data: &[u8], n8q: usize, count: usize) -> ZacResult<Vec<Vec<u8>>> {
     let point_size = 2 * n8q;
     if data.len() < count * point_size {
-        return Err(ZacError::UnexpectedEof { offset: count * point_size });
+        return Err(ZacError::UnexpectedEof {
+            offset: count * point_size,
+        });
     }
     let mut out = Vec::with_capacity(count * 2);
     for i in 0..count {
@@ -263,7 +288,9 @@ pub fn read_g1_batch(data: &[u8], n8q: usize, count: usize) -> ZacResult<Vec<Vec
 pub fn read_g2_batch(data: &[u8], n8q: usize, count: usize) -> ZacResult<Vec<Vec<u8>>> {
     let point_size = 4 * n8q;
     if data.len() < count * point_size {
-        return Err(ZacError::UnexpectedEof { offset: count * point_size });
+        return Err(ZacError::UnexpectedEof {
+            offset: count * point_size,
+        });
     }
     let mut out = Vec::with_capacity(count * 4);
     for i in 0..count {
@@ -288,10 +315,10 @@ pub fn read_g2_batch(data: &[u8], n8q: usize, count: usize) -> ZacResult<Vec<Vec
 /// Section 2 (Data):    nWitness × n8 bytes (LE field elements)
 /// ```
 pub struct WtnsFile {
-    pub n8:        usize,
+    pub n8: usize,
     pub n_witness: usize,
     /// Each witness element as 32-byte LE field element.
-    pub witness:   Vec<[u8; 32]>,
+    pub witness: Vec<[u8; 32]>,
 }
 
 impl WtnsFile {
@@ -305,13 +332,13 @@ impl WtnsFile {
 
         let mut cur = Cursor::new(bytes);
         cur.set_position(4);
-        let _version   = cur.read_u32::<LittleEndian>()?;
+        let _version = cur.read_u32::<LittleEndian>()?;
         let n_sections = cur.read_u32::<LittleEndian>()?;
 
         let mut sections: HashMap<u32, Vec<u8>> = HashMap::new();
         for _ in 0..n_sections {
             let stype = cur.read_u32::<LittleEndian>()?;
-            let size  = cur.read_u64::<LittleEndian>()? as usize;
+            let size = cur.read_u64::<LittleEndian>()? as usize;
             let start = cur.position() as usize;
             sections.insert(stype, bytes[start..start + size].to_vec());
             cur.set_position((start + size) as u64);
@@ -332,7 +359,9 @@ impl WtnsFile {
         })?;
 
         if wdata.len() < n_witness * n8 {
-            return Err(ZacError::UnexpectedEof { offset: n_witness * n8 });
+            return Err(ZacError::UnexpectedEof {
+                offset: n_witness * n8,
+            });
         }
 
         let mut witness = Vec::with_capacity(n_witness);
@@ -341,14 +370,18 @@ impl WtnsFile {
             witness.push(le_slice_to_32(&wdata[base..base + n8])?);
         }
 
-        Ok(Self { n8, n_witness, witness })
+        Ok(Self {
+            n8,
+            n_witness,
+            witness,
+        })
     }
 }
 
 // ── Low-level helpers ─────────────────────────────────────────────────────────
 
 fn read_bytes(cur: &mut Cursor<&[u8]>, n: usize) -> ZacResult<Vec<u8>> {
-    let pos   = cur.position() as usize;
+    let pos = cur.position() as usize;
     let total = cur.get_ref().len();
     if total < pos + n {
         return Err(ZacError::UnexpectedEof { offset: pos + n });
@@ -362,9 +395,10 @@ fn read_bytes(cur: &mut Cursor<&[u8]>, n: usize) -> ZacResult<Vec<u8>> {
 pub fn be_slice_to_32(src: &[u8]) -> ZacResult<[u8; 32]> {
     let mut out = [0u8; 32];
     if src.len() > 32 {
-        return Err(ZacError::PointDeserialize(
-            format!("field element too large: {} bytes", src.len()),
-        ));
+        return Err(ZacError::PointDeserialize(format!(
+            "field element too large: {} bytes",
+            src.len()
+        )));
     }
     let pad = 32 - src.len();
     out[pad..].copy_from_slice(src);
@@ -376,9 +410,10 @@ pub fn be_slice_to_32(src: &[u8]) -> ZacResult<[u8; 32]> {
 /// produce a different value, which is a soundness hazard.
 pub fn le_slice_to_32(src: &[u8]) -> ZacResult<[u8; 32]> {
     if src.len() > 32 {
-        return Err(ZacError::PointDeserialize(
-            format!("LE field element too large: {} bytes (max 32)", src.len()),
-        ));
+        return Err(ZacError::PointDeserialize(format!(
+            "LE field element too large: {} bytes (max 32)",
+            src.len()
+        )));
     }
     let mut out = [0u8; 32];
     out[..src.len()].copy_from_slice(src);

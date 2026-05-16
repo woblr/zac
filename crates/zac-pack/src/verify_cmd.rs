@@ -17,14 +17,17 @@ pub struct VerifyArgs {
 
 pub fn run(args: VerifyArgs) -> Result<()> {
     println!("  loading  {}", args.zac.display());
-    let zac = ZacFile::load(&args.zac)
-        .with_context(|| format!("loading {}", args.zac.display()))?;
+    let zac =
+        ZacFile::load(&args.zac).with_context(|| format!("loading {}", args.zac.display()))?;
 
     println!("  loading  {}", args.proof.display());
     let proof = ZacProofFile::load(&args.proof)
         .with_context(|| format!("loading {}", args.proof.display()))?;
 
-    println!("  circuit  : {} ({} / {})", zac.meta.name, zac.meta.protocol, zac.meta.curve);
+    println!(
+        "  circuit  : {} ({} / {})",
+        zac.meta.name, zac.meta.protocol, zac.meta.curve
+    );
     println!("  public signals : {}", proof.public_signal_count());
 
     println!("  verifying …");

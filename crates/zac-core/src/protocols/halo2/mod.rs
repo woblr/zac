@@ -53,7 +53,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct Halo2ProofBytes {
     /// The raw transcript bytes produced by `halo2_proofs`.
-    pub proof:     Vec<u8>,
+    pub proof: Vec<u8>,
     /// Instance columns: `instances[col][row]` = 32-byte LE field element.
     pub instances: Vec<Vec<[u8; 32]>>,
 }
@@ -62,7 +62,7 @@ impl Halo2ProofBytes {
     /// Serialize to the ZAC `.zacproof` PROOF DATA layout.
     pub fn to_bytes(&self) -> Vec<u8> {
         let proof_len = self.proof.len() as u32;
-        let ncols     = self.instances.len() as u32;
+        let ncols = self.instances.len() as u32;
 
         let mut out = Vec::new();
         out.extend_from_slice(&proof_len.to_le_bytes());
@@ -93,13 +93,14 @@ impl Halo2ProofBytes {
             )));
         }
         if data.len() < 4 + proof_len + 4 {
-            return Err(ZacError::UnexpectedEof { offset: 4 + proof_len + 4 });
+            return Err(ZacError::UnexpectedEof {
+                offset: 4 + proof_len + 4,
+            });
         }
 
         let proof = data[4..4 + proof_len].to_vec();
-        let ncols = u32::from_le_bytes(
-            data[4 + proof_len..8 + proof_len].try_into().unwrap(),
-        ) as usize;
+        let ncols =
+            u32::from_le_bytes(data[4 + proof_len..8 + proof_len].try_into().unwrap()) as usize;
 
         let mut cursor = 8 + proof_len;
         let mut instances = Vec::with_capacity(ncols);
@@ -120,7 +121,9 @@ impl Halo2ProofBytes {
             }
 
             if data.len() < cursor + col_len * 32 {
-                return Err(ZacError::UnexpectedEof { offset: cursor + col_len * 32 });
+                return Err(ZacError::UnexpectedEof {
+                    offset: cursor + col_len * 32,
+                });
             }
             let mut col = Vec::with_capacity(col_len);
             for _ in 0..col_len {
@@ -140,4 +143,3 @@ impl Halo2ProofBytes {
         self.instances.iter().flatten().copied().collect()
     }
 }
-

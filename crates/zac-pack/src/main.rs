@@ -49,12 +49,12 @@ fn main() {
     let cli = Cli::parse();
 
     let result: Result<()> = match cli.command {
-        Commands::Build(args)      => build_cmd::run(args),
-        Commands::Extract(args)    => extract_cmd::run(args),
-        Commands::Inspect(args)    => inspect_cmd::run(args),
-        Commands::Prove(args)      => prove_cmd::run(args),
-        Commands::PackProof(args)  => pack_proof_cmd::run(args),
-        Commands::Verify(args)     => verify_cmd::run(args),
+        Commands::Build(args) => build_cmd::run(args),
+        Commands::Extract(args) => extract_cmd::run(args),
+        Commands::Inspect(args) => inspect_cmd::run(args),
+        Commands::Prove(args) => prove_cmd::run(args),
+        Commands::PackProof(args) => pack_proof_cmd::run(args),
+        Commands::Verify(args) => verify_cmd::run(args),
     };
 
     if let Err(e) = result {
