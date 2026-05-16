@@ -1,9 +1,11 @@
 //! Groth16 on BLS12-381 — concrete implementation.
 
 use ark_bls12_381::{Bls12_381, Fq, Fq2, Fr, G1Affine, G2Affine};
+use ark_ec::AffineRepr;
 use ark_ff::{BigInteger, PrimeField};
 use ark_groth16::{prepare_verifying_key, Groth16, Proof, ProvingKey, VerifyingKey};
 use ark_relations::r1cs::{ConstraintSynthesizer, ConstraintSystemRef, SynthesisError};
+use ark_serialize::CanonicalDeserialize;
 use ark_snark::SNARK as _;
 use rand::rngs::OsRng;
 
@@ -27,14 +29,36 @@ fn parse_fq48(b: &[u8; 48]) -> Fq {
     Fq::from_be_bytes_mod_order(b)
 }
 
+fn validate_g1(p: G1Affine, label: &'static str) -> ZacResult<G1Affine> {
+    if !p.is_on_curve() {
+        return Err(ZacError::PointDeserialize(format!("{label} not on curve (BLS12-381)")));
+    }
+    if p.is_zero() {
+        return Err(ZacError::PointDeserialize(format!("{label} is identity (BLS12-381)")));
+    }
+    if !p.is_in_correct_subgroup_assuming_on_curve() {
+        return Err(ZacError::PointDeserialize(format!("{label} not in prime-order subgroup (BLS12-381)")));
+    }
+    Ok(p)
+}
+
+fn validate_g2(p: G2Affine, label: &'static str) -> ZacResult<G2Affine> {
+    if !p.is_on_curve() {
+        return Err(ZacError::PointDeserialize(format!("{label} not on curve (BLS12-381)")));
+    }
+    if p.is_zero() {
+        return Err(ZacError::PointDeserialize(format!("{label} is identity (BLS12-381)")));
+    }
+    if !p.is_in_correct_subgroup_assuming_on_curve() {
+        return Err(ZacError::PointDeserialize(format!("{label} not in prime-order subgroup (BLS12-381)")));
+    }
+    Ok(p)
+}
+
 pub fn parse_g1(b: &G1BytesBls) -> ZacResult<G1Affine> {
     let x = parse_fq48(b.0[0..48].try_into().unwrap());
     let y = parse_fq48(b.0[48..96].try_into().unwrap());
-    let p = G1Affine::new_unchecked(x, y);
-    if !p.is_on_curve() {
-        return Err(ZacError::PointDeserialize("G1 not on curve (BLS12-381)".into()));
-    }
-    Ok(p)
+    validate_g1(G1Affine::new_unchecked(x, y), "G1")
 }
 
 pub fn parse_g2(b: &G2BytesBls) -> ZacResult<G2Affine> {
@@ -42,11 +66,7 @@ pub fn parse_g2(b: &G2BytesBls) -> ZacResult<G2Affine> {
     let x1 = parse_fq48(b.0[48..96].try_into().unwrap());
     let y0 = parse_fq48(b.0[96..144].try_into().unwrap());
     let y1 = parse_fq48(b.0[144..192].try_into().unwrap());
-    let p  = G2Affine::new_unchecked(Fq2::new(x0, x1), Fq2::new(y0, y1));
-    if !p.is_on_curve() {
-        return Err(ZacError::PointDeserialize("G2 not on curve (BLS12-381)".into()));
-    }
-    Ok(p)
+    validate_g2(G2Affine::new_unchecked(Fq2::new(x0, x1), Fq2::new(y0, y1)), "G2")
 }
 
 fn parse_g1_at(data: &[u8], offset: usize) -> ZacResult<G1Affine> {
@@ -105,9 +125,13 @@ pub fn verify_bytes(
         b: parse_g2(&proof_raw.pi_b)?,
         c: parse_g1(&proof_raw.pi_c)?,
     };
+    // Canonical decode: reject 32-byte LE values that are >= Fr modulus.
     let public: Vec<Fr> = public_inputs.iter()
-        .map(|b| Fr::from_le_bytes_mod_order(b))
-        .collect();
+        .map(|b| {
+            Fr::deserialize_compressed(&b[..])
+                .map_err(|e| ZacError::PointDeserialize(format!("non-canonical Fr public input: {e}")))
+        })
+        .collect::<ZacResult<Vec<_>>>()?;
 
     Groth16::<Bls12_381>::verify_proof(&pvk, &proof, &public)
         .map_err(|_| ZacError::InvalidProof)
@@ -121,11 +145,7 @@ pub fn verify_bytes(
 fn g1_from_48(x_be: &[u8], y_be: &[u8]) -> ZacResult<G1Affine> {
     let x = Fq::from_be_bytes_mod_order(x_be);
     let y = Fq::from_be_bytes_mod_order(y_be);
-    let p = G1Affine::new_unchecked(x, y);
-    if !p.is_on_curve() {
-        return Err(ZacError::PointDeserialize("G1 not on curve (BLS12-381 .zkey)".into()));
-    }
-    Ok(p)
+    validate_g1(G1Affine::new_unchecked(x, y), "G1 (.zkey)")
 }
 
 fn g2_from_48x4(coords: [&[u8]; 4]) -> ZacResult<G2Affine> {
@@ -133,11 +153,7 @@ fn g2_from_48x4(coords: [&[u8]; 4]) -> ZacResult<G2Affine> {
     let x1 = Fq::from_be_bytes_mod_order(coords[1]);
     let y0 = Fq::from_be_bytes_mod_order(coords[2]);
     let y1 = Fq::from_be_bytes_mod_order(coords[3]);
-    let p  = G2Affine::new_unchecked(Fq2::new(x0, x1), Fq2::new(y0, y1));
-    if !p.is_on_curve() {
-        return Err(ZacError::PointDeserialize("G2 not on curve (BLS12-381 .zkey)".into()));
-    }
-    Ok(p)
+    validate_g2(G2Affine::new_unchecked(Fq2::new(x0, x1), Fq2::new(y0, y1)), "G2 (.zkey)")
 }
 
 fn g1_batch(raw: &[[u8; 32]], count: usize) -> ZacResult<Vec<G1Affine>> {

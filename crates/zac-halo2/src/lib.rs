@@ -255,16 +255,25 @@ pub fn verify<ConcreteCircuit: Circuit<Fr>>(
 
     let (params, vk) = decode_vkey_section::<ConcreteCircuit>(&zac.vkey_bytes)?;
 
-    // Rebuild instance columns as Fr elements
+    // Rebuild instance columns as Fr elements.
+    // `Fr::from_bytes` returns CtOption::None for non-canonical encodings (value >= modulus).
+    // Reject such inputs explicitly — silently substituting Fr::zero() would let an attacker
+    // swap the public output by submitting a non-canonical 32-byte representation.
     let instances: Vec<Vec<Fr>> = h2
         .instances
         .iter()
         .map(|col| {
             col.iter()
-                .map(|b| Fr::from_bytes(b).unwrap_or(Fr::zero()))
-                .collect()
+                .map(|b| {
+                    Option::<Fr>::from(Fr::from_bytes(b)).ok_or_else(|| {
+                        ZacError::PointDeserialize(
+                            "Halo2 instance: non-canonical Fr encoding (value >= modulus)".into(),
+                        )
+                    })
+                })
+                .collect::<ZacResult<Vec<Fr>>>()
         })
-        .collect();
+        .collect::<ZacResult<Vec<Vec<Fr>>>>()?;
 
     let instance_refs: Vec<&[Fr]> = instances.iter().map(|c: &Vec<Fr>| c.as_slice()).collect();
 
