@@ -234,6 +234,13 @@ pub struct MetaSection {
     pub wasm_url:         Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wasm_hash:        Option<String>,
+    /// Lowercase hex `0x...` SHA-256 of the canonical VKEY section bytes
+    /// (decompressed). Lets an external party verify that a given .zac
+    /// embeds a specific VKey without parsing the whole file, and lets
+    /// the verifier double-check that VKEY hasn't been swapped for a
+    /// different one with the same circuit shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vk_fingerprint:   Option<String>,
 }
 
 impl MetaSection {

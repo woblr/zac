@@ -50,11 +50,12 @@ use halo2_proofs::{
     SerdeFormat,
 };
 use halo2curves::bn256::{Bn256, Fr, G1Affine};
+use sha2::{Digest, Sha256};
 
 use zac_core::{
     error::{ZacError, ZacResult},
     protocols::halo2::Halo2ProofBytes,
-    types::{InterfaceSection, MetaSection, Protocol, ZacFlags},
+    types::{Curve, InterfaceSection, MetaSection, Protocol, ZacFlags},
     ZacFile, ZacProofFile,
 };
 
@@ -173,6 +174,8 @@ impl ZacHalo2Builder {
             .unwrap_or_default()
             .as_secs() as i64;
 
+        let vk_fingerprint = format!("0x{}", hex::encode(Sha256::digest(&vkey_bytes)));
+
         let meta = MetaSection {
             name:             self.name,
             version:          "1.0.0".into(),
@@ -186,6 +189,7 @@ impl ZacHalo2Builder {
             description:      None,
             wasm_url:         None,
             wasm_hash:        None,
+            vk_fingerprint:   Some(vk_fingerprint),
         };
 
         let mut flags: u16 = ZacFlags::HAS_VKEY;
@@ -241,9 +245,38 @@ pub fn verify<ConcreteCircuit: Circuit<Fr>>(
     zac:        &ZacFile,
     proof_file: &ZacProofFile,
 ) -> ZacResult<bool> {
-    // ZAC hash check
+    // 1. zac_hash binds the proof to this exact .zac.
     if proof_file.zac_hash != zac.file_hash {
         return Err(ZacError::HashMismatch);
+    }
+
+    // 2. Protocol / curve must match what META declares. Without this, a
+    //    .zac with `protocol=groth16, curve=bn128` could be paired with a
+    //    .zacproof tagged Halo2 and slip through this verifier.
+    let meta_proto = zac.meta.protocol()?;
+    let meta_curve = zac.meta.curve()?;
+    if meta_proto != Protocol::Halo2 {
+        return Err(ZacError::ProtocolMismatch { proof: Protocol::Halo2, circuit: meta_proto });
+    }
+    if meta_curve != Curve::Bn128 {
+        return Err(ZacError::CurveMismatch { proof: Curve::Bn128, circuit: meta_curve });
+    }
+    if proof_file.protocol != Protocol::Halo2 {
+        return Err(ZacError::ProtocolMismatch {
+            proof: proof_file.protocol, circuit: Protocol::Halo2,
+        });
+    }
+    if proof_file.curve != Curve::Bn128 {
+        return Err(ZacError::CurveMismatch {
+            proof: proof_file.curve, circuit: Curve::Bn128,
+        });
+    }
+
+    // 3. The number of declared public signals must match what INTERFACE expects.
+    let expected = zac.interface.public_input_count();
+    let actual   = proof_file.public_signal_count();
+    if actual != expected {
+        return Err(ZacError::InputCountMismatch { proof: actual, interface: expected });
     }
 
     let zac_core::zac_proof::ProofData::Halo2(ref h2) = proof_file.proof else {
@@ -252,6 +285,18 @@ pub fn verify<ConcreteCircuit: Circuit<Fr>>(
             circuit: Protocol::Halo2,
         });
     };
+
+    // 4. If META carries a VK fingerprint, the embedded VKEY bytes must
+    //    hash to that fingerprint. Defense in depth — file_hash already
+    //    binds the whole .zac, but this also flags out-of-band swaps.
+    if let Some(declared) = zac.meta.vk_fingerprint.as_deref() {
+        let actual = format!("0x{}", hex::encode(Sha256::digest(&zac.vkey_bytes)));
+        if declared.eq_ignore_ascii_case(&actual) == false {
+            return Err(ZacError::PointDeserialize(format!(
+                "VK fingerprint mismatch: meta={declared} actual={actual}"
+            )));
+        }
+    }
 
     let (params, vk) = decode_vkey_section::<ConcreteCircuit>(&zac.vkey_bytes)?;
 
@@ -411,6 +456,17 @@ mod tests {
 
     // ── Test: full ZAC round-trip ─────────────────────────────────────────────
 
+    fn one_pub_interface() -> InterfaceSection {
+        use zac_core::types::SignalDef;
+        InterfaceSection {
+            public_inputs:  vec![SignalDef { name: "out".into(), kind: "field".into(), index: Some(0) }],
+            private_inputs: vec![],
+            outputs:        vec![],
+            constraints:    1,
+            wires:          3,
+        }
+    }
+
     #[test]
     fn halo2_mul_circuit_end_to_end() {
         // Witness: a=3, b=4, out=12 (public)
@@ -434,6 +490,7 @@ mod tests {
         let zac = ZacHalo2Builder::new("mul_circuit")
             .params(clone_params(&params))
             .vk(clone_vk(&vk))
+            .interface(one_pub_interface())
             .compress(false) // skip compression in tests for speed
             .build()
             .expect("ZacHalo2Builder::build");
@@ -492,6 +549,7 @@ mod tests {
         let zac_bytes   = ZacHalo2Builder::new("mul")
             .params(clone_params(&params))
             .vk(clone_vk(&vk))
+            .interface(one_pub_interface())
             .compress(false)
             .build()
             .unwrap()

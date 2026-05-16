@@ -1,6 +1,8 @@
 //! Top-level verify dispatcher — routes to the correct `ProofSystem` impl
 //! based on the protocol + curve bytes from the `.zacproof` header.
 
+use sha2::{Digest, Sha256};
+
 use crate::{
     error::{ZacError, ZacResult},
     types::{Curve, Protocol},
@@ -45,6 +47,21 @@ pub fn verify(zac: &ZacFile, proof_file: &ZacProofFile) -> ZacResult<bool> {
     let actual   = proof_file.public_signal_count();
     if actual != expected {
         return Err(ZacError::InputCountMismatch { proof: actual, interface: expected });
+    }
+
+    // ── 5. VK fingerprint (if META binds one) ─────────────────────────────────
+    //
+    // file_hash already binds VKEY content into the .zac, but verifying the
+    // META-declared fingerprint matches the embedded VKey bytes catches
+    // out-of-band tampering and supports CDN/registry workflows where the
+    // META and VKEY may be cross-referenced independently.
+    if let Some(declared) = zac.meta.vk_fingerprint.as_deref() {
+        let actual = format!("0x{}", hex::encode(Sha256::digest(&zac.vkey_bytes)));
+        if !declared.eq_ignore_ascii_case(&actual) {
+            return Err(ZacError::PointDeserialize(format!(
+                "VK fingerprint mismatch: meta={declared} actual={actual}"
+            )));
+        }
     }
 
     // ── 6. Mathematical verification ──────────────────────────────────────────

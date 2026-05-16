@@ -14,6 +14,7 @@ halo2curves  = "0.6"
 anyhow.workspace  = true
 thiserror.workspace = true
 hex.workspace     = true
+sha2.workspace    = true
 
 [dev-dependencies]
 rand = { version = "0.8", features = ["getrandom"] }

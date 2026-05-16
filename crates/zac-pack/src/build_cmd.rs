@@ -278,6 +278,11 @@ pub fn run(args: BuildArgs) -> Result<()> {
         .unwrap_or_default()
         .as_secs() as i64;
 
+    // Bind the META to a specific VKey by hashing its canonical bytes.
+    // Lets external systems (CDN, registry) verify a .zac embeds the
+    // expected VKey without re-running the whole circuit.
+    let vk_fingerprint = format!("0x{}", hex::encode(Sha256::digest(&vkey_binary)));
+
     let meta = MetaSection {
         name:             args.name.clone(),
         version:          "1.0.0".into(),
@@ -291,6 +296,7 @@ pub fn run(args: BuildArgs) -> Result<()> {
         description:      None,
         wasm_url:         None,
         wasm_hash:        None,
+        vk_fingerprint:   Some(vk_fingerprint),
     };
 
     // ── Build INTERFACE ───────────────────────────────────────────────────────

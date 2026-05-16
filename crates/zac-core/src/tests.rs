@@ -21,6 +21,7 @@ fn sample_meta() -> MetaSection {
         description:      None,
         wasm_url:         None,
         wasm_hash:        None,
+        vk_fingerprint:   None,
     }
 }
 
