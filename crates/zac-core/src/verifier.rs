@@ -10,22 +10,18 @@ use crate::{
     zac_proof::{ProofData, ZacProofFile},
 };
 
-/// Full verification pipeline (spec §5).
+/// Full verification pipeline (spec §4). Returns `Ok(())` only when the
+/// proof binds to this `.zac` and the cryptographic check accepts.
 ///
-/// Enforces rules in order:
-/// 1. Magic / version — handled by parsers
-/// 2. ZAC_HASH
-/// 3. Protocol + curve match
-/// 4. Public signal count match
-/// 5. CRC32 — handled by parsers
-/// 6. Mathematical proof check
-pub fn verify(zac: &ZacFile, proof_file: &ZacProofFile) -> ZacResult<bool> {
-    // ── 2. ZAC hash ───────────────────────────────────────────────────────────
+/// Failures are surfaced as typed errors:
+/// - structural / binding: `HashMismatch`, `ProtocolMismatch`, `CurveMismatch`,
+///   `InputCountMismatch`, `PointDeserialize` (incl. vk fingerprint).
+/// - mathematical: `InvalidProof`.
+pub fn verify(zac: &ZacFile, proof_file: &ZacProofFile) -> ZacResult<()> {
     if proof_file.zac_hash != zac.file_hash {
         return Err(ZacError::HashMismatch);
     }
 
-    // ── 3. Protocol + curve ───────────────────────────────────────────────────
     let circuit_protocol = zac.meta.protocol()?;
     let circuit_curve    = zac.meta.curve()?;
 
@@ -42,19 +38,12 @@ pub fn verify(zac: &ZacFile, proof_file: &ZacProofFile) -> ZacResult<bool> {
         });
     }
 
-    // ── 4. Public signal count ────────────────────────────────────────────────
     let expected = zac.interface.public_input_count();
     let actual   = proof_file.public_signal_count();
     if actual != expected {
         return Err(ZacError::InputCountMismatch { proof: actual, interface: expected });
     }
 
-    // ── 5. VK fingerprint (if META binds one) ─────────────────────────────────
-    //
-    // file_hash already binds VKEY content into the .zac, but verifying the
-    // META-declared fingerprint matches the embedded VKey bytes catches
-    // out-of-band tampering and supports CDN/registry workflows where the
-    // META and VKEY may be cross-referenced independently.
     if let Some(declared) = zac.meta.vk_fingerprint.as_deref() {
         let actual = format!("0x{}", hex::encode(Sha256::digest(&zac.vkey_bytes)));
         if !declared.eq_ignore_ascii_case(&actual) {
@@ -64,14 +53,17 @@ pub fn verify(zac: &ZacFile, proof_file: &ZacProofFile) -> ZacResult<bool> {
         }
     }
 
-    // ── 6. Mathematical verification ──────────────────────────────────────────
-    dispatch_verify(
+    let valid = dispatch_verify(
         circuit_protocol,
         circuit_curve,
         &zac.vkey_bytes,
         &proof_file.proof,
         &proof_file.public_signals,
-    )
+    )?;
+    if !valid {
+        return Err(ZacError::InvalidProof);
+    }
+    Ok(())
 }
 
 fn dispatch_verify(
@@ -81,36 +73,23 @@ fn dispatch_verify(
     proof:         &ProofData,
     public_inputs: &[[u8; 32]],
 ) -> ZacResult<bool> {
-    use crate::protocols::{
-        groth16::{bn254, bls12_381},
-        ProofSystem,
-    };
+    use crate::protocols::groth16::{bn254, bls12_381};
 
-    match (protocol, curve) {
-        (Protocol::Groth16, Curve::Bn128) => {
-            let ProofData::Groth16(ref raw) = proof else {
-                return Err(ZacError::ProtocolMismatch {
-                    proof:   Protocol::Halo2,
-                    circuit: Protocol::Groth16,
-                });
-            };
-            bn254::Groth16Bn254::verify(vkey_bytes, raw, public_inputs)
-        }
-        (Protocol::Groth16, Curve::Bls12_381) => {
-            let ProofData::Groth16Bls12381(ref raw) = proof else {
-                return Err(ZacError::ProtocolMismatch {
-                    proof:   Protocol::Halo2,
-                    circuit: Protocol::Groth16,
-                });
-            };
-            bls12_381::Groth16Bls12381::verify(vkey_bytes, raw, public_inputs)
-        }
-        (Protocol::Halo2, _) => {
-            // Delegate to zac-halo2; return a clear error when called from zac-core directly
-            Err(ZacError::MissingSection {
-                section_type: "Halo2 verification requires the zac-halo2 crate".into(),
-            })
-        }
-        (p, _) => Err(ZacError::UnknownProtocol(p.to_byte())),
+    match (protocol, curve, proof) {
+        (Protocol::Groth16, Curve::Bn128, ProofData::Groth16(raw)) =>
+            bn254::verify_bytes(vkey_bytes, raw, public_inputs),
+
+        (Protocol::Groth16, Curve::Bls12_381, ProofData::Groth16Bls12381(raw)) =>
+            bls12_381::verify_bytes(vkey_bytes, raw, public_inputs),
+
+        (Protocol::Halo2, _, _) => Err(ZacError::MissingSection {
+            section_type: "Halo2 verification requires the zac-halo2 crate".into(),
+        }),
+
+        // The top-level `verify` enforces proof_file.protocol == meta.protocol and the
+        // parser binds ProofData variants to the protocol byte, so reaching any other
+        // arm here means an internal invariant was violated — surface it honestly
+        // instead of fabricating a fake mismatch.
+        _ => Err(ZacError::InvalidProof),
     }
 }

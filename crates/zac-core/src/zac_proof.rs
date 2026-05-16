@@ -146,15 +146,20 @@ impl ProofData {
     ) -> ZacResult<(Self, usize)> {
         match protocol {
             Protocol::Groth16 => match curve {
+                Curve::Bn128 => {
+                    let g = Groth16ProofBytes::parse(&data[offset..])?;
+                    Ok((Self::Groth16(g), Groth16ProofBytes::SIZE))
+                }
                 Curve::Bls12_381 => {
                     let g = Groth16ProofBytesBls12381::parse(&data[offset..])?;
                     Ok((Self::Groth16Bls12381(g), Groth16ProofBytesBls12381::SIZE))
                 }
-                _ => {
-                    // Default BN254 / BN128 path
-                    let g = Groth16ProofBytes::parse(&data[offset..])?;
-                    Ok((Self::Groth16(g), Groth16ProofBytes::SIZE))
-                }
+                // Bls12_377 / Pasta have no defined Groth16 binary layout yet —
+                // explicit error beats silently parsing them as BN254 and
+                // returning garbage.
+                c => Err(ZacError::PointDeserialize(format!(
+                    "Groth16 proof parsing not implemented for curve {c}"
+                ))),
             },
             Protocol::Halo2 => {
                 let h = Halo2ProofBytes::from_bytes(&data[offset..])?;

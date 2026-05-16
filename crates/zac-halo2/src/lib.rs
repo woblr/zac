@@ -244,7 +244,7 @@ pub fn pack_proof(
 pub fn verify<ConcreteCircuit: Circuit<Fr>>(
     zac:        &ZacFile,
     proof_file: &ZacProofFile,
-) -> ZacResult<bool> {
+) -> ZacResult<()> {
     // 1. zac_hash binds the proof to this exact .zac.
     if proof_file.zac_hash != zac.file_hash {
         return Err(ZacError::HashMismatch);
@@ -332,7 +332,6 @@ pub fn verify<ConcreteCircuit: Circuit<Fr>>(
         &[instance_refs.as_slice()],
         &mut transcript,
     )
-    .map(|_| true)
     .map_err(|_| ZacError::InvalidProof)
 }
 
@@ -530,8 +529,7 @@ mod tests {
         .expect("pack_proof");
 
         // ── Verify ────────────────────────────────────────────────────────────
-        let valid = verify::<MulCircuit>(&zac_parsed, &zacproof).expect("verify");
-        assert!(valid, "Halo2 proof should be valid");
+        verify::<MulCircuit>(&zac_parsed, &zacproof).expect("verify");
     }
 
     // ── Test: tampered proof fails ────────────────────────────────────────────

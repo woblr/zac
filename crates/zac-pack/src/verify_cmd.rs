@@ -29,13 +29,17 @@ pub fn run(args: VerifyArgs) -> Result<()> {
 
     println!("  verifying …");
 
+    // Exit codes:
+    //   0  → proof accepted
+    //   2  → proof rejected (mathematical check failed: InvalidProof)
+    //   1  → structural / I/O / parser error (handled by main.rs)
     match verify(&zac, &proof) {
-        Ok(true)  => {
+        Ok(()) => {
             println!();
             println!("  ✓  VALID  — proof is accepted");
             Ok(())
         }
-        Ok(false) => {
+        Err(zac_core::ZacError::InvalidProof) => {
             println!();
             eprintln!("  ✗  INVALID — proof rejected (mathematical check failed)");
             std::process::exit(2);
