@@ -28,8 +28,10 @@
 //! ```rust,ignore
 //! use zac_halo2::verify;
 //!
-//! let valid = verify(&zac, &zacproof)?;
+//! verify::<MyCircuit>(&zac, &zacproof)?;  // Ok(()) on success
 //! ```
+
+#![forbid(unsafe_code)]
 
 use std::{
     io::BufReader,
@@ -66,20 +68,24 @@ use zac_core::{
 // 4 bytes  : vk_len      (u32_le)
 // M bytes  : VerifyingKey bytes
 
-fn encode_vkey_section(params: &ParamsKZG<Bn256>, vk: &VerifyingKey<G1Affine>) -> Vec<u8> {
+fn encode_vkey_section(
+    params: &ParamsKZG<Bn256>,
+    vk:     &VerifyingKey<G1Affine>,
+) -> ZacResult<Vec<u8>> {
     let mut params_buf = Vec::new();
-    params.write(&mut params_buf).expect("params serialization");
+    params.write(&mut params_buf)
+        .map_err(|e| ZacError::PointDeserialize(format!("Halo2 params serialize: {e}")))?;
 
     let mut vk_buf = Vec::new();
     vk.write(&mut vk_buf, SerdeFormat::RawBytes)
-        .expect("vk serialization");
+        .map_err(|e| ZacError::PointDeserialize(format!("Halo2 vk serialize: {e}")))?;
 
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(8 + params_buf.len() + vk_buf.len());
     out.extend_from_slice(&(params_buf.len() as u32).to_le_bytes());
     out.extend_from_slice(&params_buf);
     out.extend_from_slice(&(vk_buf.len() as u32).to_le_bytes());
     out.extend_from_slice(&vk_buf);
-    out
+    Ok(out)
 }
 
 fn decode_vkey_section<ConcreteCircuit: Circuit<Fr>>(
@@ -159,7 +165,7 @@ impl ZacHalo2Builder {
             section_type: "VerifyingKey".into(),
         })?;
 
-        let vkey_bytes = encode_vkey_section(&params, &vk);
+        let vkey_bytes = encode_vkey_section(&params, &vk)?;
 
         let interface = self.interface.unwrap_or_else(|| InterfaceSection {
             public_inputs:  vec![],

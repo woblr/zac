@@ -1,3 +1,8 @@
+//! `zac-pack` — command-line tool for building, inspecting, proving,
+//! and verifying ZAC zero-knowledge artifact files.
+
+#![forbid(unsafe_code)]
+
 mod build_cmd;
 mod extract_cmd;
 mod inspect_cmd;

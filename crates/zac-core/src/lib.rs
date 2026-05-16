@@ -1,3 +1,13 @@
+//! Core ZAC library — binary format parser/writer for `.zac` and
+//! `.zacproof`, plus Groth16 verifier and prover (BN254 and BLS12-381).
+//!
+//! Halo2 lives in the separate `zac-halo2` crate because its dependency
+//! tree pins a different revision of arkworks-compatible types.
+//!
+//! See `SPEC.md` for the binary format and §4 verification rules.
+
+#![forbid(unsafe_code)]
+
 pub mod error;
 pub mod types;
 #[cfg(test)]
