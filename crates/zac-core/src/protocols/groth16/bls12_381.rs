@@ -259,7 +259,8 @@ impl ConstraintSynthesizer<Fr> for CircomCircuit {
                 let ci  = coeff.constraint as usize;
                 let sig = coeff.signal as usize;
                 let fr  = Fr::from_le_bytes_mod_order(&coeff.value);
-                let var = if sig < vars.len() { vars[sig] } else { continue };
+                // Out-of-range signal: see bn254.rs for why this must error rather than skip.
+                let var = *vars.get(sig).ok_or(SynthesisError::AssignmentMissing)?;
                 match coeff.matrix {
                     Matrix::A => a_lcs[ci] += (fr, var),
                     Matrix::B => b_lcs[ci] += (fr, var),

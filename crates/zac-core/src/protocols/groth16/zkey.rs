@@ -71,17 +71,20 @@ impl R1csCoeffs {
     /// ```text
     /// nCoeffs  : u32_le
     /// for each coeff:
-    ///   matrix      : u8       (0=A, 1=B, 2=C)
+    ///   matrix      : u32_le    (0=A, 1=B, 2=C)
     ///   constraint  : u32_le
     ///   signal      : u32_le
-    ///   value       : 32 bytes (Fr LE)
+    ///   value       : n8r bytes (Fr LE)
     /// ```
     pub fn parse(data: &[u8], n8r: usize) -> crate::error::ZacResult<Self> {
         if data.len() < 4 {
             return Err(crate::error::ZacError::UnexpectedEof { offset: 4 });
         }
         let n_coeffs = u32::from_le_bytes(data[0..4].try_into().unwrap()) as usize;
-        let entry_size = 1 + 4 + 4 + n8r; // m(1) + c(4) + s(4) + value(n8r)
+        // snarkjs writes matrix as u32_le, not a single byte — the previous
+        // 1-byte read silently shifted every subsequent field by 3 bytes,
+        // producing garbage constraint/signal indices.
+        let entry_size = 4 + 4 + 4 + n8r; // m(4) + c(4) + s(4) + value(n8r)
         let needed = 4 + n_coeffs * entry_size;
 
         if data.len() < needed {
@@ -92,20 +95,23 @@ impl R1csCoeffs {
         let mut off = 4usize;
 
         for _ in 0..n_coeffs {
-            let matrix = match data[off] {
+            let matrix_tag = u32::from_le_bytes(data[off..off + 4].try_into().unwrap());
+            let matrix = match matrix_tag {
                 0 => Matrix::A,
                 1 => Matrix::B,
                 2 => Matrix::C,
-                m => return Err(crate::error::ZacError::UnknownSectionType(m)),
+                m => return Err(crate::error::ZacError::PointDeserialize(
+                    format!(".zkey: invalid R1CS matrix tag {m} (expected 0=A, 1=B, 2=C)"),
+                )),
             };
-            off += 1;
+            off += 4;
 
             let constraint = u32::from_le_bytes(data[off..off + 4].try_into().unwrap());
             off += 4;
             let signal = u32::from_le_bytes(data[off..off + 4].try_into().unwrap());
             off += 4;
 
-            // Truncate or pad field element to 32 bytes
+            // Pad field element to 32 bytes (asserts src.len() <= 32 — silent truncation rejected)
             let value = le_slice_to_32(&data[off..off + n8r])?;
             off += n8r;
 
@@ -366,10 +372,16 @@ pub fn be_slice_to_32(src: &[u8]) -> ZacResult<[u8; 32]> {
     Ok(out)
 }
 
-/// Pad or truncate a little-endian slice to exactly 32 bytes.
+/// Pad a little-endian slice to exactly 32 bytes. Rejects oversized inputs:
+/// silent truncation would discard high-order bytes of a field element and
+/// produce a different value, which is a soundness hazard.
 pub fn le_slice_to_32(src: &[u8]) -> ZacResult<[u8; 32]> {
+    if src.len() > 32 {
+        return Err(ZacError::PointDeserialize(
+            format!("LE field element too large: {} bytes (max 32)", src.len()),
+        ));
+    }
     let mut out = [0u8; 32];
-    let copy_len = src.len().min(32);
-    out[..copy_len].copy_from_slice(&src[..copy_len]);
+    out[..src.len()].copy_from_slice(src);
     Ok(out)
 }

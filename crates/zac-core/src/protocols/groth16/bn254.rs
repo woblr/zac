@@ -279,7 +279,11 @@ impl ConstraintSynthesizer<Fr> for CircomCircuit {
                 let sig = coeff.signal as usize;
                 let fr  = Fr::from_le_bytes_mod_order(&coeff.value);
 
-                let var = if sig < vars.len() { vars[sig] } else { continue };
+                // A signal index past the witness vector means the .zkey references
+                // a wire the .wtns did not provide. Silently dropping such terms
+                // would let the prover produce a "valid" proof for an R1CS that
+                // does not fully constrain the witness.
+                let var = *vars.get(sig).ok_or(SynthesisError::AssignmentMissing)?;
 
                 match coeff.matrix {
                     Matrix::A => a_lcs[ci] += (fr, var),
