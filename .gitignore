@@ -1,7 +1,9 @@
 # ── Rust ──────────────────────────────────────────────────────────────────────
 /target/
 **/*.rs.bk
-Cargo.lock
+# Cargo.lock is committed — this workspace ships a binary (zac-pack) and
+# needs reproducible dependency resolution. Library-only workspaces would
+# omit it.
 
 # ── macOS ─────────────────────────────────────────────────────────────────────
 .DS_Store

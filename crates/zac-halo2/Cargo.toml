@@ -9,7 +9,9 @@ license.workspace     = true
 zac-core     = { path = "../zac-core" }
 # PSE fork (KZG + BN254). The crates.io halo2 publishes the IPA/Pasta path;
 # ZAC needs the KZG + BN256 codepath only the PSE branch ships.
-halo2_proofs = { git = "https://github.com/privacy-scaling-explorations/halo2", tag = "v0.3.0" }
+# Pinned to the commit `v0.3.0` resolves to today — tags are mutable on
+# GitHub, so a `tag = "v0.3.0"` alone could be force-pushed under us.
+halo2_proofs = { git = "https://github.com/privacy-scaling-explorations/halo2", rev = "73408a140737d8336490452193b21f5a7a94e7de" }
 halo2curves  = "0.6"
 thiserror.workspace = true
 hex.workspace     = true
