@@ -18,7 +18,7 @@ pub enum ErrorCode {
 
 #[derive(Debug, Error)]
 pub enum ZacError {
-    #[error("[0x01] Invalid magic bytes — expected ZAC\\0 or ZAP\\0")]
+    #[error("[0x01] Invalid magic bytes — expected ZAC! or ZAP!")]
     InvalidMagic,
 
     #[error("[0x02] Unsupported version: {major}.{minor}")]

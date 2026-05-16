@@ -3,8 +3,8 @@ use crate::error::{ZacError, ZacResult};
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-pub const MAGIC_ZAC: [u8; 4] = [0x5A, 0x41, 0x43, 0x00]; // "ZAC\0"
-pub const MAGIC_ZAP: [u8; 4] = [0x5A, 0x41, 0x50, 0x00]; // "ZAP\0"
+pub const MAGIC_ZAC: [u8; 4] = *b"ZAC!"; // [0x5A, 0x41, 0x43, 0x21] — sniff-friendly
+pub const MAGIC_ZAP: [u8; 4] = *b"ZAP!"; // [0x5A, 0x41, 0x50, 0x21]
 pub const SUPPORTED_MAJOR: u8 = 1;
 
 /// Size of a single section index entry in bytes.

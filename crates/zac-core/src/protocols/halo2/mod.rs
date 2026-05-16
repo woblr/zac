@@ -30,11 +30,14 @@
 //! ```text
 //! proof_len    : u32_le   (byte length of the proof)
 //! proof_bytes  : [u8; proof_len]
-//! ncols        : u16_le   (number of instance columns)
+//! ncols        : u32_le   (number of instance columns)
 //! for each col:
-//!   col_len    : u16_le   (number of instance values in this column)
+//!   col_len    : u32_le   (number of instance values in this column)
 //!   values     : col_len × 32 bytes  (LE field elements)
 //! ```
+//!
+//! v1 widened `ncols` / `col_len` from u16 to u32 to match the SPEC and to
+//! avoid a 65535-column ceiling for large circuits.
 //!
 //! PUBLIC_COUNT in the outer `.zacproof` header equals the **total** number
 //! of instance values across all columns.
@@ -60,7 +63,7 @@ impl Halo2ProofBytes {
     /// Serialize to the ZAC `.zacproof` PROOF DATA layout.
     pub fn to_bytes(&self) -> Vec<u8> {
         let proof_len = self.proof.len() as u32;
-        let ncols     = self.instances.len() as u16;
+        let ncols     = self.instances.len() as u32;
 
         let mut out = Vec::new();
         out.extend_from_slice(&proof_len.to_le_bytes());
@@ -68,7 +71,7 @@ impl Halo2ProofBytes {
         out.extend_from_slice(&ncols.to_le_bytes());
 
         for col in &self.instances {
-            out.extend_from_slice(&(col.len() as u16).to_le_bytes());
+            out.extend_from_slice(&(col.len() as u32).to_le_bytes());
             for val in col {
                 out.extend_from_slice(val);
             }
@@ -78,8 +81,9 @@ impl Halo2ProofBytes {
 
     /// Deserialize from the ZAC `.zacproof` PROOF DATA layout.
     pub fn from_bytes(data: &[u8]) -> ZacResult<Self> {
-        if data.len() < 6 {
-            return Err(ZacError::UnexpectedEof { offset: 6 });
+        // proof_len(4) + ncols(4) = 8 byte minimum header.
+        if data.len() < 8 {
+            return Err(ZacError::UnexpectedEof { offset: 8 });
         }
         let proof_len = u32::from_le_bytes(data[0..4].try_into().unwrap()) as usize;
         // Cap the declared transcript size before any allocation. A `u32::MAX`
@@ -89,23 +93,25 @@ impl Halo2ProofBytes {
                 "Halo2 proof_len {proof_len} exceeds limit {MAX_HALO2_PROOF_SIZE}"
             )));
         }
-        if data.len() < 4 + proof_len + 2 {
-            return Err(ZacError::UnexpectedEof { offset: 4 + proof_len + 2 });
+        if data.len() < 4 + proof_len + 4 {
+            return Err(ZacError::UnexpectedEof { offset: 4 + proof_len + 4 });
         }
 
-        let proof  = data[4..4 + proof_len].to_vec();
-        let ncols  = u16::from_le_bytes(data[4 + proof_len..6 + proof_len].try_into().unwrap()) as usize;
+        let proof = data[4..4 + proof_len].to_vec();
+        let ncols = u32::from_le_bytes(
+            data[4 + proof_len..8 + proof_len].try_into().unwrap(),
+        ) as usize;
 
-        let mut cursor = 6 + proof_len;
+        let mut cursor = 8 + proof_len;
         let mut instances = Vec::with_capacity(ncols);
         let mut total_instance_count: usize = 0;
 
         for _ in 0..ncols {
-            if data.len() < cursor + 2 {
-                return Err(ZacError::UnexpectedEof { offset: cursor + 2 });
+            if data.len() < cursor + 4 {
+                return Err(ZacError::UnexpectedEof { offset: cursor + 4 });
             }
-            let col_len = u16::from_le_bytes(data[cursor..cursor + 2].try_into().unwrap()) as usize;
-            cursor += 2;
+            let col_len = u32::from_le_bytes(data[cursor..cursor + 4].try_into().unwrap()) as usize;
+            cursor += 4;
 
             total_instance_count = total_instance_count.saturating_add(col_len);
             if total_instance_count > MAX_PUBLIC_SIGNALS {
