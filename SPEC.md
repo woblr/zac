@@ -1,7 +1,7 @@
 # ZAC File Format Specification — v1.0
 
-> **Status:** Draft  
-> **Authors:** ZAC contributors  
+> **Status:** Stable v1.0
+> **Authors:** ZAC contributors
 > **Date:** 2026-05-17
 
 ---
@@ -11,17 +11,17 @@
 The ZAC ecosystem defines two binary file formats for packaging and distributing
 zero-knowledge proof circuits and their corresponding proofs:
 
-| File       | Extension    | Purpose |
-|------------|--------------|---------|
+| File       | Extension    | Purpose                                                             |
+|------------|--------------|---------------------------------------------------------------------|
 | Circuit    | `.zac`       | Verification key, circuit metadata, optional WASM witness generator |
-| Proof      | `.zacproof`  | Cryptographic proof + public signals + circuit fingerprint |
+| Proof      | `.zacproof`  | Cryptographic proof + public signals + circuit fingerprint          |
 
 The two-file design is intentional:
 
 - **`.zac` files** are large (KB–MB) and change rarely; they are published once and cached.
-- **`.zacproof` files** are small (KB) and are produced per-witness; they are passed around at runtime.
-- **Security:** the `.zacproof` embeds the SHA-256 hash of the `.zac` it was proven against.
-  A verifier can reject mismatched proofs without doing any elliptic-curve work.
+- **`.zacproof` files** are small (B–KB) and are produced per-witness.
+- **Cryptographic binding:** every `.zacproof` embeds `SHA-256(.zac body)`. A
+  verifier can reject mismatched proofs without doing any elliptic-curve work.
 
 ---
 
@@ -29,58 +29,103 @@ The two-file design is intentional:
 
 ### 1.1 Magic Bytes
 
-| Format    | Magic           | Hex |
-|-----------|-----------------|-----|
-| `.zac`    | `ZAC!`          | `5A 41 43 21` |
-| `.zacproof` | `ZAP!`        | `5A 41 50 21` |
+| Format       | Magic   | Hex             |
+|--------------|---------|-----------------|
+| `.zac`       | `ZAC!`  | `5A 41 43 21`   |
+| `.zacproof`  | `ZAP!`  | `5A 41 50 21`   |
 
 ### 1.2 Version
 
-Bytes 4–5 (u16 little-endian): `(major << 8) | minor`.
+Bytes 4–5 (u16 little-endian): `(major << 8) | minor`. This specification
+defines **version 1.0** (`0x0100`).
 
-This specification defines **version 1.0** (`0x01 0x00`).
+A parser **MUST** reject any file whose major version differs from its own
+supported major (error `0x02`).
 
-A parser MUST reject any file whose major version differs from its own.
+A parser **MUST** accept files with `major == self.major && minor != self.minor`
+and read them under the v1 layout rules.
 
 ### 1.3 Checksum
 
-All files end with a 4-byte CRC32 (IEEE 802.3 polynomial) computed over all
-preceding bytes.  A parser MUST verify this before processing any other field.
+All files end with a 4-byte CRC32 (IEEE 802.3 polynomial) over all preceding
+bytes. A parser **MUST** verify this before processing any other field.
+
+CRC32 is an *accidental-corruption check*, not a cryptographic integrity
+guarantee — an attacker can recompute it trivially. Cryptographic binding
+comes from `file_hash` (§2.8) and the optional `vk_fingerprint` (§2.5).
 
 ---
 
 ## 2. `.zac` File Layout
 
+### 2.1 Header + Section Index
+
+```
+Offset  Size      Type      Field
+──────  ────────  ────────  ────────────────────────────────────────────
+0       4         u8[4]     magic = "ZAC!"
+4       2         u16_le    version
+6       2         u16_le    flags                 (see §2.2)
+8       1         u8        section_count         (1–255)
+9       N * 12              section_index         (N = section_count, §2.3)
+9+N*12  …                   section payloads
+end-4   4         u32_le    crc32
+```
+
+Total header size: `9 + section_count * 12` bytes.
+
+The layout is *section-index-driven*, not fixed-offset: each section
+declares its own absolute offset and size, allowing arbitrary section
+ordering and per-file extensibility.
+
+### 2.2 Flags (u16_le)
+
+| Bit  | Name          | Meaning                                                  |
+|------|---------------|----------------------------------------------------------|
+| 0    | `HAS_WASM`    | A WASM section is present in the index                   |
+| 1    | `HAS_VKEY`    | A VKEY section is present in the index                   |
+| 2    | `COMPRESSED`  | All section payloads are zstd-compressed by default      |
+| 3–15 | reserved      | Producers **MUST** write 0; readers MAY ignore unknown bits in minor bumps |
+
+Per-section flags (§2.3) override the global `COMPRESSED` bit for individual
+sections.
+
+### 2.3 Section Index Entry (12 bytes)
+
 ```
 Offset  Size  Type      Field
 ──────  ────  ────────  ─────────────────────────────────────────────
-0       4     u8[4]     magic = "ZAC!"
-4       2     u16_le    version  (major << 8 | minor)
-6       2     u16_le    flags
-8       2     u16_le    section_count
-10      4     u32_le    file_size  (total bytes including checksum)
-14      4     u32_le    meta_offset
-18      4     u32_le    meta_len
-22      4     u32_le    interface_offset
-26      4     u32_le    interface_len
-30      4     u32_le    vkey_offset
-34      4     u32_le    vkey_len
-38      4     u32_le    wasm_offset   (0 if not present)
-42      4     u32_le    wasm_len      (0 if not present)
-46      32    u8[32]    file_hash  (SHA-256 of bytes [0..end-4], i.e. excl. checksum)
-78      …               section data  (META, INTERFACE, VKEY, WASM)
-end-4   4     u32_le    crc32
+0       1     u8        section_type           (§2.4)
+1       4     u32_le    offset                 (absolute, from file start)
+5       4     u32_le    size                   (on-disk bytes, post-compression)
+9       3     u8[3]     section_flags          (byte 0 bit 0 = compressed,
+                                                byte 0 bit 1 = optional,
+                                                bits 2–7 + bytes 1–2 reserved)
 ```
 
-### 2.1 Flags
+Constraints (parser **MUST** enforce):
 
-| Bit | Name          | Meaning |
-|-----|---------------|---------|
-| 0   | `HAS_VKEY`    | VKEY section present |
-| 1   | `HAS_WASM`    | WASM section embedded |
-| 2   | `COMPRESSED`  | Section data is zstd-compressed |
+- Section entries do not overlap.
+- Every section lies entirely within `[9 + section_count*12, file_size - 4)`.
+- `META` and `INTERFACE` sections **MUST** be present.
+- `VKEY` section **MUST** be present iff `HAS_VKEY` is set.
+- `WASM` section **MUST** be present iff `HAS_WASM` is set.
 
-### 2.2 META Section (JSON UTF-8)
+### 2.4 Section Types
+
+| Byte | Symbol      | Required          | Content                                    |
+|------|-------------|-------------------|--------------------------------------------|
+| 0x01 | `META`      | yes               | UTF-8 JSON (§2.5)                          |
+| 0x02 | `INTERFACE` | yes               | UTF-8 JSON (§2.6)                          |
+| 0x03 | `VKEY`      | if `HAS_VKEY`     | Binary, per protocol + curve (§2.7)        |
+| 0x04 | `WASM`      | if `HAS_WASM`     | Raw WebAssembly                            |
+| 0xFF | Reserved    | —                 | Reserved for future critical sections      |
+
+Unknown section type bytes: a v1 parser **MUST** reject the file. (Future
+minor revisions of v1 do not introduce new mandatory section types; a major
+bump is required for breaking additions.)
+
+### 2.5 META Section (JSON UTF-8)
 
 ```json
 {
@@ -95,14 +140,23 @@ end-4   4     u32_le    crc32
   "author":           "Alice",
   "description":      "Proves a * b = c",
   "wasm_url":         null,
-  "wasm_hash":        null
+  "wasm_hash":        null,
+  "vk_fingerprint":   "0x..."
 }
 ```
 
-`protocol` values: `"groth16"`, `"plonk"`, `"fflonk"`, `"halo2"`  
-`curve` values: `"bn128"`, `"bls12_381"`
+Fields:
 
-### 2.3 INTERFACE Section (JSON UTF-8)
+- `protocol` ∈ `{"groth16", "plonk", "fflonk", "halo2"}`.
+- `curve`    ∈ `{"bn128", "bls12_381"}` (additional curves are reserved for
+  future minor versions).
+- `r1cs_hash`: SHA-256 hex of the input `.r1cs` file (informational; the
+  verifier does not check this).
+- `vk_fingerprint` (optional): `"0x" + SHA-256(canonical VKEY bytes)`. When
+  present, the verifier **MUST** recompute and compare. This binds META to a
+  specific VKEY for CDN / registry workflows.
+
+### 2.6 INTERFACE Section (JSON UTF-8)
 
 ```json
 {
@@ -114,35 +168,34 @@ end-4   4     u32_le    crc32
 }
 ```
 
-### 2.4 VKEY Section (binary)
+`public_inputs.length` is the authoritative count used in verification rule
+§4.7.
 
-The VKEY section layout depends on the protocol and curve:
+### 2.7 VKEY Section (binary)
 
 #### Groth16 / BN254
 
 ```
-alpha_g1  : G1  =  64 bytes  (x: 32 BE, y: 32 BE)
-beta_g2   : G2  = 128 bytes  (x0: 32, x1: 32, y0: 32, y1: 32 — all BE)
-gamma_g2  : G2  = 128 bytes
-delta_g2  : G2  = 128 bytes
-ic_len    : u32_le
-ic[]      : G1[ic_len]  (64 bytes each)
+alpha_g1   : G1  =  64 bytes  (x: 32 BE, y: 32 BE)
+beta_g2    : G2  = 128 bytes  (x0, x1, y0, y1 — 32 BE each)
+gamma_g2   : G2  = 128 bytes
+delta_g2   : G2  = 128 bytes
+ic_len     : u32_le
+ic[]       : G1[ic_len]       (64 bytes each)
 ```
 
 #### Groth16 / BLS12-381
 
-Same structure but 48-byte coordinates:
-
 ```
-alpha_g1  : G1  =  96 bytes  (x: 48 BE, y: 48 BE)
-beta_g2   : G2  = 192 bytes  (x0: 48, x1: 48, y0: 48, y1: 48 — all BE)
-gamma_g2  : G2  = 192 bytes
-delta_g2  : G2  = 192 bytes
-ic_len    : u32_le
-ic[]      : G1[ic_len]  (96 bytes each)
+alpha_g1   : G1  =  96 bytes  (x: 48 BE, y: 48 BE)
+beta_g2    : G2  = 192 bytes  (x0, x1, y0, y1 — 48 BE each)
+gamma_g2   : G2  = 192 bytes
+delta_g2   : G2  = 192 bytes
+ic_len     : u32_le
+ic[]       : G1[ic_len]       (96 bytes each)
 ```
 
-#### Halo2 / BN254 (KZG)
+#### Halo2 / BN254 (KZG/SHPLONK)
 
 ```
 params_len : u32_le
@@ -151,41 +204,35 @@ vk_len     : u32_le
 vk[]       : VerifyingKey<G1Affine>  (halo2_proofs RawBytes format)
 ```
 
-### 2.5 WASM Section
+### 2.8 file_hash
 
-Raw WebAssembly binary.  If the circuit's WASM is too large to embed (typically
->2 MB), the `.zac` file omits it and stores a URL + hash in the META section:
-
-```json
-"wasm_url":  "https://example.com/circuits/mul.wasm",
-"wasm_hash": "0xabc123…"
-```
-
-The `file_hash` field in the `.zac` header covers the file content **excluding**
-the final 4-byte checksum.  It allows a `.zacproof` to bind to a specific `.zac`
-version without re-hashing at verify time.
+`file_hash` is `SHA-256(.zac bytes [0..file_size - 4])` — i.e. the entire
+file body excluding the trailing CRC32. It is **computed at parse time**
+and held in the in-memory `ZacFile` representation; it is not serialized as
+a header field. The `.zacproof.zac_hash` field embeds this value for
+cryptographic binding.
 
 ---
 
 ## 3. `.zacproof` File Layout
 
 ```
-Offset  Size  Type     Field
-──────  ────  ───────  ─────────────────────────────────────────────
-0       4     u8[4]    magic = "ZAP!"
-4       2     u16_le   version  (major << 8 | minor)
-6       2     u16_le   flags    (reserved, 0)
-8       32    u8[32]   zac_hash  (must equal ZacFile.file_hash)
-40      1     u8       protocol  (see §3.1)
-41      1     u8       curve     (see §3.2)
-42      8     u64_le   timestamp (Unix seconds)
-50      2     u16_le   public_count
-52      …              proof_data  (see §3.3)
-52+P    32*N           public_signals  (N = public_count)
-end-4   4     u32_le   crc32
+Offset  Size  Type      Field
+──────  ────  ────────  ─────────────────────────────────────────────
+0       4     u8[4]     magic = "ZAP!"
+4       2     u16_le    version
+6       2     u16_le    flags          (reserved, MUST be 0 in v1)
+8       32    u8[32]    zac_hash       (= file_hash of the bound .zac)
+40      1     u8        protocol       (§3.1)
+41      1     u8        curve          (§3.2)
+42      8     u64_le    timestamp      (Unix seconds, informational)
+50      2     u16_le    public_count
+52      …               proof_data     (§3.3)
+52+P    32*N            public_signals (N = public_count, LE Fr each)
+end-4   4     u32_le    crc32
 ```
 
-### 3.1 Protocol byte
+### 3.1 Protocol Byte
 
 | Value | Protocol  |
 |-------|-----------|
@@ -194,41 +241,47 @@ end-4   4     u32_le   crc32
 | 0x03  | FFLonk    |
 | 0x04  | Halo2     |
 
-### 3.2 Curve byte
+### 3.2 Curve Byte
 
 | Value | Curve       |
 |-------|-------------|
 | 0x01  | BN128/BN254 |
 | 0x02  | BLS12-381   |
 
-### 3.3 Proof data
+### 3.3 Proof Data
 
 #### Groth16 / BN254 — 256 bytes fixed
 
 ```
-pi_a : G1  =  64 bytes
-pi_b : G2  = 128 bytes
-pi_c : G1  =  64 bytes
+pi_a : G1 =  64 bytes
+pi_b : G2 = 128 bytes
+pi_c : G1 =  64 bytes
 ```
+
+Coordinates are 32-byte big-endian Fq values, parsed via
+`Fq::from_be_bytes_mod_order`.
 
 #### Groth16 / BLS12-381 — 384 bytes fixed
 
 ```
-pi_a : G1  =  96 bytes  (48-byte coordinates)
-pi_b : G2  = 192 bytes
-pi_c : G1  =  96 bytes
+pi_a : G1 =  96 bytes  (48-byte BE coordinates)
+pi_b : G2 = 192 bytes
+pi_c : G1 =  96 bytes
 ```
 
 #### Halo2 — variable length
 
 ```
 proof_len  : u32_le
-proof[]    : u8[proof_len]   (Blake2b transcript bytes)
-n_cols     : u32_le
+proof[]    : u8[proof_len]      (Blake2b transcript bytes)
+ncols      : u32_le
 for each column:
   col_len  : u32_le
-  values[] : u8[32 * col_len]  (Fr elements, LE)
+  values[] : u8[32 * col_len]   (Fr elements, LE, canonical < modulus)
 ```
+
+`ncols` and `col_len` are u32 (not u16) — sized for arbitrary Halo2
+instance shapes.
 
 #### PLONK / FFLonk — raw (bridge mode)
 
@@ -237,67 +290,135 @@ data_len : u32_le
 data[]   : u8[data_len]  (raw snarkjs JSON bytes)
 ```
 
+### 3.4 public_signals encoding
+
+Each public signal is a **32-byte little-endian** field element of the
+scalar field `Fr` of the curve in §3.2. Values **MUST** be canonical
+(`< Fr_modulus`); verifiers **MUST** reject non-canonical encodings rather
+than silently reducing — that would let an attacker substitute distinct
+byte encodings for the same logical input.
+
 ---
 
-## 4. Verification Rules
+## 4. Verification
 
-A verifier MUST check these conditions before accepting a proof:
+A verifier **MUST** check these conditions in order and stop on the first
+failure:
 
-1. **Magic bytes** match the expected value.
+1. **Magic bytes** match the expected value for the file type.
 2. **CRC32** checksum is correct.
-3. **Version** major matches the supported major version.
-4. **`zac_hash`** in the `.zacproof` equals the `file_hash` of the `.zac` file being verified against.
-5. **Protocol and curve** in both files must match.
-6. **`public_count`** in the `.zacproof` equals the number of public inputs declared in the `.zac` INTERFACE.
-7. **Cryptographic proof** verifies against the VKEY and public signals.
+3. **Major version** matches the verifier's supported major.
+4. `.zacproof.zac_hash` equals `SHA-256(.zac body without CRC32)`.
+5. `.zacproof.protocol` byte (decoded) equals `.zac.META.protocol`.
+6. `.zacproof.curve` byte (decoded) equals `.zac.META.curve`.
+7. `.zacproof.public_count` equals `.zac.INTERFACE.public_inputs.length`.
+8. If `.zac.META.vk_fingerprint` is present, it equals
+   `"0x" + SHA-256(.zac.VKEY canonical bytes)`.
+9. For each G1/G2 point in VKEY and proof: on curve, not the identity, in
+   the prime-order subgroup.
+10. Each public signal decodes canonically as `Fr` (`< modulus`).
+11. **Cryptographic proof** verifies against VKEY, public signals, and (for
+    Halo2) the Blake2b transcript.
 
 ---
 
 ## 5. Error Codes
 
-| Code | Meaning |
-|------|---------|
-| 0x01 | Invalid magic bytes |
-| 0x02 | Unsupported version |
-| 0x03 | CRC32 checksum failure |
-| 0x04 | SHA-256 hash mismatch (wrong `.zac` for this proof) |
-| 0x05 | Protocol/curve mismatch |
-| 0x06 | Public signal count mismatch |
-| 0x07 | Invalid proof (verifier rejection) |
-| 0x08 | Missing required section |
-| 0x09 | Point deserialization failure |
-| 0xFF | Unknown / internal error |
+The reference Rust implementation tags each error with one of these codes
+in the form `[0xNN] description`:
+
+| Code | Symbol               | Meaning                                           |
+|------|----------------------|---------------------------------------------------|
+| 0x01 | `InvalidMagic`       | Magic bytes do not match `ZAC!` / `ZAP!`          |
+| 0x02 | `UnsupportedVersion` | Major version differs from supported              |
+| 0x03 | `CorruptChecksum`    | CRC32 body checksum mismatch                      |
+| 0x04 | `HashMismatch`       | `.zacproof.zac_hash` ≠ `.zac.file_hash`           |
+| 0x05 | `ProtocolMismatch`   | Proof protocol differs from circuit protocol     |
+| 0x06 | `CurveMismatch`      | Proof curve differs from circuit curve            |
+| 0x07 | `InputCountMismatch` | Public signal count ≠ INTERFACE expectation       |
+| 0x08 | `InvalidProof`       | Cryptographic verification failed                 |
+| 0x09 | `MissingSection`     | A required section is absent from the index      |
+| 0x0A | `DecompressError`    | zstd decode failed or section exceeds size cap   |
+
+Additional non-numbered errors (point deserialization, JSON parse,
+I/O) are surfaced as protocol-internal failures.
 
 ---
 
-## 6. File Size Reference
+## 6. Parser Safety Limits
 
-| Protocol      | Curve      | `.zac` (typ.) | `.zacproof` |
-|---------------|------------|---------------|-------------|
-| Groth16       | BN254      | 1–5 MB        | 312–600 B   |
-| Groth16       | BLS12-381  | 1–7 MB        | 456–900 B   |
-| Halo2 (KZG)   | BN254      | 2–50 MB*      | 2–20 KB     |
-| PLONK         | BN254      | 1–5 MB        | ~1 KB (raw) |
+These bound the work an attacker-controlled file can force on parse.
+Honest files sit well below all of them.
 
-\* Halo2 `.zac` files embed KZG SRS parameters; for large circuits (k≥20) these
-can exceed 1 GB.  Use `wasm_url` / `params_url` to reference externally hosted
-parameters instead.
+| Limit                          | Value     | Applies to                                            |
+|--------------------------------|-----------|-------------------------------------------------------|
+| `MAX_SECTION_DECOMPRESSED_SIZE`| 256 MiB   | Single section's zstd output                          |
+| `MAX_META_JSON_SIZE`           | 1 MiB     | META and INTERFACE JSON before deserialization        |
+| `MAX_PUBLIC_SIGNALS`           | 4096      | `.zacproof.public_count`; total Halo2 instance values |
+| `MAX_HALO2_PROOF_SIZE`         | 16 MiB    | Halo2 `proof_len` field                               |
+
+A parser **MAY** enforce stricter limits. A parser **SHOULD NOT** relax
+these on untrusted input.
 
 ---
 
-## 7. Design Decisions
+## 7. File Size Reference
 
-**Why two files?**  
-A single file would mix a large, rarely-changing artifact (the verification key)
-with a small, frequently-produced one (the proof).  This conflicts with caching,
-CDN delivery, and streaming workflows.
+| Protocol       | Curve       | `.zac` (typ.) | `.zacproof`  |
+|----------------|-------------|---------------|--------------|
+| Groth16        | BN254       | 1–5 MB        | 312–600 B    |
+| Groth16        | BLS12-381   | 1–7 MB        | 456–900 B    |
+| Halo2 (KZG)    | BN254       | 2–50 MB *     | 2–20 KB      |
+| PLONK          | BN254       | 1–5 MB        | ~1 KB (raw)  |
 
-**Why CRC32 + SHA-256?**  
-CRC32 is for fast corruption detection on read.  SHA-256 in the `.zacproof`'s
-`zac_hash` field provides cryptographic binding — it proves the proof was
-generated against a specific `.zac` without requiring the verifier to re-hash.
+\* Halo2 `.zac` files embed KZG SRS parameters; for large circuits (k ≥ 20)
+these can exceed 1 GB. Use `META.wasm_url` (and a planned `params_url`) to
+reference externally hosted parameters.
 
-**Why zstd?**  
-zstd achieves the best compression ratio among fast compressors, reaching
-30–60% reduction on typical elliptic-curve point arrays, with minimal CPU
-overhead during decompression.
+---
+
+## 8. Versioning and Compatibility
+
+- **Major version** is incremented when the format becomes unparseable by
+  prior readers. A v1.x parser **MUST** reject any v2 file.
+- **Minor version** is incremented for backward-compatible additions
+  (new optional META fields, refinement of optional flag bits). Minor bumps
+  do not change required-section semantics or wire layout.
+- **Reserved bits** in flags: producers **MUST** write 0; v1 readers
+  **MUST** reject non-zero reserved bits in the `.zacproof` header
+  (prevents semantic drift on legacy verifiers).
+
+---
+
+## 9. Design Decisions
+
+**Why two files?**
+A single file would mix a large, rarely-changing artifact (the verification
+key) with a small, frequently-produced one (the proof). This conflicts with
+caching, CDN delivery, and streaming workflows.
+
+**Why CRC32 *and* SHA-256?**
+CRC32 is fast and catches accidental corruption on read. It is NOT a
+cryptographic integrity check — any attacker can recompute it. The
+authoritative binding is the SHA-256 `file_hash` (and optional
+`vk_fingerprint`).
+
+**Why a section-index header instead of fixed offsets?**
+The early draft of this spec used fixed offsets for the four built-in
+sections. That forecloses any future section type without a major bump.
+The index-table design lets minor versions add optional sections
+(e.g., `KZG_PARAMS_REF`) without breaking older readers — they encounter
+an unknown type byte and reject the file, while v1 producers can keep
+writing the older form for compatibility.
+
+**Why zstd?**
+zstd achieves the best compression ratio among fast compressors,
+reaching 30–60% reduction on typical elliptic-curve point arrays, with
+minimal CPU overhead during decompression. The `MAX_SECTION_DECOMPRESSED_SIZE`
+cap defends against decompression bombs.
+
+**Why per-curve native types (`G1Bytes` vs `G1BytesBls`)?**
+BN254 and BLS12-381 have different coordinate sizes (32 vs 48 bytes). A
+shared "G1 = 64 bytes" type historically led to silent truncation bugs in
+related ecosystems. ZAC's type system encodes the distinction so the curve
+mismatch cannot compile.
