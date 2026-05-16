@@ -44,8 +44,7 @@
 
 use crate::{
     error::{ZacError, ZacResult},
-    protocols::ProofSystem,
-    types::{Curve, Protocol, MAX_HALO2_PROOF_SIZE, MAX_PUBLIC_SIGNALS},
+    types::{MAX_HALO2_PROOF_SIZE, MAX_PUBLIC_SIGNALS},
 };
 
 // ── Halo2 proof bytes (variable-length) ───────────────────────────────────────
@@ -142,40 +141,3 @@ impl Halo2ProofBytes {
     }
 }
 
-// ── ProofSystem stub ──────────────────────────────────────────────────────────
-
-/// Marker for Halo2 / BN254 (PSE halo2_proofs default curve).
-///
-/// Full implementation in `zac-halo2`.
-pub struct Halo2Bn254;
-
-impl ProofSystem for Halo2Bn254 {
-    /// Raw `.zkey`-equivalent: serialized `halo2_proofs::VerifyingKey` bytes.
-    type ProvingKey = Vec<u8>;
-    type ProofBytes = Halo2ProofBytes;
-
-    fn protocol() -> Protocol { Protocol::Halo2 }
-    fn curve()    -> Curve    { Curve::Bn128 }
-
-    fn prove(
-        _pk:            &Self::ProvingKey,
-        _witness:       &[Vec<u8>],
-        _public_inputs: &[[u8; 32]],
-    ) -> ZacResult<Self::ProofBytes> {
-        // Use zac-halo2::prove() which has access to halo2_proofs
-        Err(ZacError::MissingSection {
-            section_type: "use zac-halo2 crate for Halo2 proving".into(),
-        })
-    }
-
-    fn verify(
-        _vkey_bytes:    &[u8],
-        _proof_bytes:   &Self::ProofBytes,
-        _public_inputs: &[[u8; 32]],
-    ) -> ZacResult<bool> {
-        // Use zac-halo2::verify()
-        Err(ZacError::MissingSection {
-            section_type: "use zac-halo2 crate for Halo2 verification".into(),
-        })
-    }
-}

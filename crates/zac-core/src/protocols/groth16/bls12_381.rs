@@ -11,15 +11,11 @@ use rand::rngs::OsRng;
 
 use crate::{
     error::{ZacError, ZacResult},
-    protocols::{
-        groth16::zkey::{
-            read_g1_batch, read_g2_batch, Groth16Header, WtnsFile, ZkeyFile,
-            SECTION_G16_HEADER, SECTION_IC, SECTION_POINTS_A, SECTION_POINTS_B1,
-            SECTION_POINTS_B2, SECTION_POINTS_C, SECTION_POINTS_H,
-        },
-        ProofSystem,
+    protocols::groth16::zkey::{
+        read_g1_batch, read_g2_batch, Groth16Header, WtnsFile, ZkeyFile,
+        SECTION_G16_HEADER, SECTION_IC, SECTION_POINTS_A, SECTION_POINTS_B1,
+        SECTION_POINTS_B2, SECTION_POINTS_C, SECTION_POINTS_H,
     },
-    types::{Curve, Protocol},
     zac_proof::{G1BytesBls, G2BytesBls, Groth16ProofBytesBls12381},
 };
 
@@ -328,40 +324,3 @@ pub fn proof_to_bytes(proof: &Proof<Bls12_381>) -> ZacResult<Groth16ProofBytesBl
     })
 }
 
-// ── ProofSystem impl ──────────────────────────────────────────────────────────
-
-pub struct Bls12381ProvingKey {
-    pub pk:       ProvingKey<Bls12_381>,
-    pub n_public: usize,
-    pub r1cs:     Option<R1csCoeffs>,
-}
-
-pub struct Groth16Bls12381;
-
-impl ProofSystem for Groth16Bls12381 {
-    type ProvingKey  = Bls12381ProvingKey;
-    type ProofBytes  = Groth16ProofBytesBls12381;
-
-    fn protocol() -> Protocol { Protocol::Groth16 }
-    fn curve()    -> Curve    { Curve::Bls12_381 }
-
-    fn prove(
-        key:            &Self::ProvingKey,
-        witness:        &[Vec<u8>],
-        _public_inputs: &[[u8; 32]],
-    ) -> ZacResult<Self::ProofBytes> {
-        let witness_arr: Vec<[u8; 32]> = witness.iter().map(|v| {
-            let mut b = [0u8; 32]; let n = v.len().min(32); b[..n].copy_from_slice(&v[..n]); b
-        }).collect();
-        let wtns = WtnsFile { n8: 48, n_witness: witness_arr.len(), witness: witness_arr };
-        proof_to_bytes(&prove(&key.pk, &wtns, key.n_public, key.r1cs.clone())?)
-    }
-
-    fn verify(
-        vkey_bytes:    &[u8],
-        proof_bytes:   &Self::ProofBytes,
-        public_inputs: &[[u8; 32]],
-    ) -> ZacResult<bool> {
-        verify_bytes(vkey_bytes, proof_bytes, public_inputs)
-    }
-}
