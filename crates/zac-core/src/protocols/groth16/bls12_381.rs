@@ -156,14 +156,14 @@ fn g2_from_48x4(coords: [&[u8]; 4]) -> ZacResult<G2Affine> {
     validate_g2(G2Affine::new_unchecked(Fq2::new(x0, x1), Fq2::new(y0, y1)), "G2 (.zkey)")
 }
 
-fn g1_batch(raw: &[[u8; 32]], count: usize) -> ZacResult<Vec<G1Affine>> {
+fn g1_batch(raw: &[Vec<u8>], count: usize) -> ZacResult<Vec<G1Affine>> {
     (0..count).map(|i| {
-        // Each coordinate stored as 32-byte chunk (be_slice_to_32 truncated from 48)
+        // Each entry is exactly n8q bytes (48 for BLS12-381) — no truncation.
         g1_from_48(&raw[i * 2], &raw[i * 2 + 1])
     }).collect()
 }
 
-fn g2_batch(raw: &[[u8; 32]], count: usize) -> ZacResult<Vec<G2Affine>> {
+fn g2_batch(raw: &[Vec<u8>], count: usize) -> ZacResult<Vec<G2Affine>> {
     (0..count).map(|i| {
         g2_from_48x4([&raw[i*4], &raw[i*4+1], &raw[i*4+2], &raw[i*4+3]])
     }).collect()

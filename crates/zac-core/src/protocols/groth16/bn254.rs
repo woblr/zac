@@ -143,22 +143,38 @@ pub fn verify_bytes(
 
 // ── ProvingKey reconstruction from .zkey ──────────────────────────────────────
 
-fn g1_from_raw_batch(raw: &[[u8; 32]], count: usize) -> ZacResult<Vec<G1Affine>> {
+fn coord32(c: &[u8], who: &'static str) -> ZacResult<[u8; 32]> {
+    if c.len() != 32 {
+        return Err(ZacError::PointDeserialize(
+            format!("BN254 {who} coordinate must be 32 bytes, got {}", c.len()),
+        ));
+    }
+    let mut out = [0u8; 32];
+    out.copy_from_slice(c);
+    Ok(out)
+}
+
+fn g1_from_raw_batch(raw: &[Vec<u8>], count: usize) -> ZacResult<Vec<G1Affine>> {
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
+        let x = coord32(&raw[i * 2],     "G1.x")?;
+        let y = coord32(&raw[i * 2 + 1], "G1.y")?;
         let mut buf = [0u8; 64];
-        buf[0..32].copy_from_slice(&raw[i * 2]);
-        buf[32..64].copy_from_slice(&raw[i * 2 + 1]);
+        buf[0..32].copy_from_slice(&x);
+        buf[32..64].copy_from_slice(&y);
         out.push(parse_g1_at(&buf, 0)?);
     }
     Ok(out)
 }
 
-fn g2_from_raw_batch(raw: &[[u8; 32]], count: usize) -> ZacResult<Vec<G2Affine>> {
+fn g2_from_raw_batch(raw: &[Vec<u8>], count: usize) -> ZacResult<Vec<G2Affine>> {
     let mut out = Vec::with_capacity(count);
     for i in 0..count {
         let mut buf = [0u8; 128];
-        for j in 0..4 { buf[j * 32..(j + 1) * 32].copy_from_slice(&raw[i * 4 + j]); }
+        for j in 0..4 {
+            let part = coord32(&raw[i * 4 + j], "G2 coord")?;
+            buf[j * 32..(j + 1) * 32].copy_from_slice(&part);
+        }
         out.push(parse_g2_at(&buf, 0)?);
     }
     Ok(out)

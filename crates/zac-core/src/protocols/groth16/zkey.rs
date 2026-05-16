@@ -240,37 +240,36 @@ impl Groth16Header {
 
 // ── G1/G2 point batch readers ─────────────────────────────────────────────────
 
-/// Read `count` G1 points (2 × n8q bytes each) from `data`, return as
-/// flat Vec of (x_bytes, y_bytes) pairs — each 32 bytes, big-endian.
-pub fn read_g1_batch(data: &[u8], n8q: usize, count: usize) -> ZacResult<Vec<[u8; 32]>> {
+/// Read `count` G1 points (2 × n8q bytes each) from `data`. Returns a flat
+/// `[x0, y0, x1, y1, …]` list where each entry is exactly `n8q` big-endian
+/// bytes. The previous shape (`Vec<[u8; 32]>`) silently truncated BLS12-381
+/// coordinates from 48 bytes to 32.
+pub fn read_g1_batch(data: &[u8], n8q: usize, count: usize) -> ZacResult<Vec<Vec<u8>>> {
     let point_size = 2 * n8q;
     if data.len() < count * point_size {
         return Err(ZacError::UnexpectedEof { offset: count * point_size });
     }
-
-    // Return flat: [x0, y0, x1, y1, …] each as 32-byte big-endian
     let mut out = Vec::with_capacity(count * 2);
     for i in 0..count {
         let base = i * point_size;
-        out.push(be_slice_to_32(&data[base..base + n8q])?);
-        out.push(be_slice_to_32(&data[base + n8q..base + 2 * n8q])?);
+        out.push(data[base..base + n8q].to_vec());
+        out.push(data[base + n8q..base + 2 * n8q].to_vec());
     }
     Ok(out)
 }
 
 /// Read `count` G2 points (4 × n8q bytes each).
-/// Returns flat: [x0, x1, y0, y1, …] each 32 bytes.
-pub fn read_g2_batch(data: &[u8], n8q: usize, count: usize) -> ZacResult<Vec<[u8; 32]>> {
+/// Returns flat `[x0, x1, y0, y1, …]` — each entry exactly `n8q` BE bytes.
+pub fn read_g2_batch(data: &[u8], n8q: usize, count: usize) -> ZacResult<Vec<Vec<u8>>> {
     let point_size = 4 * n8q;
     if data.len() < count * point_size {
         return Err(ZacError::UnexpectedEof { offset: count * point_size });
     }
-
     let mut out = Vec::with_capacity(count * 4);
     for i in 0..count {
         let base = i * point_size;
         for j in 0..4 {
-            out.push(be_slice_to_32(&data[base + j * n8q..base + (j + 1) * n8q])?);
+            out.push(data[base + j * n8q..base + (j + 1) * n8q].to_vec());
         }
     }
     Ok(out)
