@@ -1,0 +1,19 @@
+[package]
+name        = "zac-halo2"
+description = "Halo2 (PSE) integration for the ZAC file format"
+version.workspace     = true
+edition.workspace     = true
+license.workspace     = true
+
+[dependencies]
+zac-core     = { path = "../zac-core" }
+# PSE fork (KZG + BN254) — crates.io versiyonu IPA/Pasta kullanır, ZAC spec BN128 gerektirir.
+# Commit pinlenmiş: v0.3.0 tag'ının son stable commit'i
+halo2_proofs = { git = "https://github.com/privacy-scaling-explorations/halo2", tag = "v0.3.0" }
+halo2curves  = "0.6"
+anyhow.workspace  = true
+thiserror.workspace = true
+hex.workspace     = true
+
+[dev-dependencies]
+rand = { version = "0.8", features = ["getrandom"] }

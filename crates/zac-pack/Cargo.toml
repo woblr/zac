@@ -1,0 +1,22 @@
+[package]
+name        = "zac-pack"
+description = "CLI tool for building, inspecting, and verifying ZAC files"
+version.workspace     = true
+edition.workspace     = true
+license.workspace     = true
+
+[[bin]]
+name = "zac-pack"
+path = "src/main.rs"
+
+[dependencies]
+zac-core    = { path = "../zac-core" }
+clap.workspace       = true
+anyhow.workspace     = true
+serde.workspace      = true
+serde_json.workspace = true
+sha2.workspace       = true
+hex.workspace        = true
+ark-bn254.workspace  = true
+ark-ff.workspace     = true
+rand.workspace       = true
