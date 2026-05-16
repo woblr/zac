@@ -76,50 +76,54 @@ struct SnarkjsVkey {
     ic:         Vec<Vec<String>>,
 }
 
-// ── Decimal-string → 32-byte big-endian ──────────────────────────────────────
+// ── Decimal-string → big-endian Fq encodings (per curve) ────────────────────
 
-fn decimal_to_be32(s: &str) -> Result<[u8; 32]> {
+fn decimal_to_be_fq_bn(s: &str) -> Result<[u8; 32]> {
     use ark_bn254::Fq;
     use ark_ff::{BigInteger, PrimeField};
     use std::str::FromStr;
-
-    let fq = Fq::from_str(s)
-        .map_err(|_| anyhow::anyhow!("cannot parse field element: {s}"))?;
-    let limbs = fq.into_bigint();
-    let bytes = limbs.to_bytes_be();
-
-    // ark-bn254 Fq is 254-bit → 32-byte big-endian
-    let slice: [u8; 32] = bytes
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("field element serialized to unexpected length"))?;
-    Ok(slice)
+    let fq = Fq::from_str(s).map_err(|_| anyhow::anyhow!("invalid BN254 Fq: {s}"))?;
+    let bytes = fq.into_bigint().to_bytes_be();
+    let mut out = [0u8; 32];
+    let src = &bytes[bytes.len().saturating_sub(32)..];
+    out[32 - src.len()..].copy_from_slice(src);
+    Ok(out)
 }
 
-/// Encode a G1 affine point from projective string triple → 64 bytes (x‖y).
-fn encode_g1(coords: &[String]) -> Result<[u8; 64]> {
+fn decimal_to_be_fq_bls(s: &str) -> Result<[u8; 48]> {
+    use ark_bls12_381::Fq;
+    use ark_ff::{BigInteger, PrimeField};
+    use std::str::FromStr;
+    let fq = Fq::from_str(s).map_err(|_| anyhow::anyhow!("invalid BLS12-381 Fq: {s}"))?;
+    let bytes = fq.into_bigint().to_bytes_be();
+    let mut out = [0u8; 48];
+    let src = &bytes[bytes.len().saturating_sub(48)..];
+    out[48 - src.len()..].copy_from_slice(src);
+    Ok(out)
+}
+
+// ── BN254 G1/G2 encoders (64 / 128 bytes) ────────────────────────────────────
+
+fn encode_g1_bn(coords: &[String]) -> Result<[u8; 64]> {
     if coords.len() < 3 {
         bail!("G1 point needs 3 coords, got {}", coords.len());
     }
-    let x = decimal_to_be32(&coords[0])?;
-    let y = decimal_to_be32(&coords[1])?;
+    let x = decimal_to_be_fq_bn(&coords[0])?;
+    let y = decimal_to_be_fq_bn(&coords[1])?;
     let mut out = [0u8; 64];
     out[0..32].copy_from_slice(&x);
     out[32..64].copy_from_slice(&y);
     Ok(out)
 }
 
-/// Encode a G2 affine point from projective Fq2 triple → 128 bytes (x0‖x1‖y0‖y1).
-fn encode_g2(coords: &[Vec<String>]) -> Result<[u8; 128]> {
+fn encode_g2_bn(coords: &[Vec<String>]) -> Result<[u8; 128]> {
     if coords.len() < 3 {
         bail!("G2 point needs 3 coord pairs, got {}", coords.len());
     }
-    // coords[0] = x (Fq2): [c0, c1]
-    // coords[1] = y (Fq2): [c0, c1]
-    let x0 = decimal_to_be32(coords[0].get(0).context("G2 x.c0 missing")?)?;
-    let x1 = decimal_to_be32(coords[0].get(1).context("G2 x.c1 missing")?)?;
-    let y0 = decimal_to_be32(coords[1].get(0).context("G2 y.c0 missing")?)?;
-    let y1 = decimal_to_be32(coords[1].get(1).context("G2 y.c1 missing")?)?;
-
+    let x0 = decimal_to_be_fq_bn(coords[0].get(0).context("G2 x.c0 missing")?)?;
+    let x1 = decimal_to_be_fq_bn(coords[0].get(1).context("G2 x.c1 missing")?)?;
+    let y0 = decimal_to_be_fq_bn(coords[1].get(0).context("G2 y.c0 missing")?)?;
+    let y1 = decimal_to_be_fq_bn(coords[1].get(1).context("G2 y.c1 missing")?)?;
     let mut out = [0u8; 128];
     out[0..32].copy_from_slice(&x0);
     out[32..64].copy_from_slice(&x1);
@@ -128,30 +132,87 @@ fn encode_g2(coords: &[Vec<String>]) -> Result<[u8; 128]> {
     Ok(out)
 }
 
-// ── Vkey binary serialization (§1.5) ─────────────────────────────────────────
+// ── BLS12-381 G1/G2 encoders (96 / 192 bytes) ────────────────────────────────
 
-fn serialize_vkey_binary(vk: &SnarkjsVkey) -> Result<Vec<u8>> {
-    let alpha  = encode_g1(&vk.vk_alpha_1).context("alpha_g1")?;
-    let beta   = encode_g2(&vk.vk_beta_2).context("beta_g2")?;
-    let gamma  = encode_g2(&vk.vk_gamma_2).context("gamma_g2")?;
-    let delta  = encode_g2(&vk.vk_delta_2).context("delta_g2")?;
-
-    let ic_len = vk.ic.len() as u32;
-    let mut ic_bytes = Vec::with_capacity(vk.ic.len() * 64);
-    for (i, pt) in vk.ic.iter().enumerate() {
-        let encoded = encode_g1(pt).with_context(|| format!("IC[{i}]"))?;
-        ic_bytes.extend_from_slice(&encoded);
+fn encode_g1_bls(coords: &[String]) -> Result<[u8; 96]> {
+    if coords.len() < 3 {
+        bail!("G1 point needs 3 coords, got {}", coords.len());
     }
-
-    let mut out = Vec::with_capacity(64 + 128 + 128 + 128 + 4 + ic_bytes.len());
-    out.extend_from_slice(&alpha);
-    out.extend_from_slice(&beta);
-    out.extend_from_slice(&gamma);
-    out.extend_from_slice(&delta);
-    out.extend_from_slice(&ic_len.to_le_bytes());
-    out.extend_from_slice(&ic_bytes);
-
+    let x = decimal_to_be_fq_bls(&coords[0])?;
+    let y = decimal_to_be_fq_bls(&coords[1])?;
+    let mut out = [0u8; 96];
+    out[0..48].copy_from_slice(&x);
+    out[48..96].copy_from_slice(&y);
     Ok(out)
+}
+
+fn encode_g2_bls(coords: &[Vec<String>]) -> Result<[u8; 192]> {
+    if coords.len() < 3 {
+        bail!("G2 point needs 3 coord pairs, got {}", coords.len());
+    }
+    let x0 = decimal_to_be_fq_bls(coords[0].get(0).context("G2 x.c0 missing")?)?;
+    let x1 = decimal_to_be_fq_bls(coords[0].get(1).context("G2 x.c1 missing")?)?;
+    let y0 = decimal_to_be_fq_bls(coords[1].get(0).context("G2 y.c0 missing")?)?;
+    let y1 = decimal_to_be_fq_bls(coords[1].get(1).context("G2 y.c1 missing")?)?;
+    let mut out = [0u8; 192];
+    out[0..48].copy_from_slice(&x0);
+    out[48..96].copy_from_slice(&x1);
+    out[96..144].copy_from_slice(&y0);
+    out[144..192].copy_from_slice(&y1);
+    Ok(out)
+}
+
+// ── Vkey binary serialization (§1.5, curve-aware) ───────────────────────────
+
+fn serialize_vkey_binary(vk: &SnarkjsVkey, curve: zac_core::types::Curve) -> Result<Vec<u8>> {
+    use zac_core::types::Curve;
+    match curve {
+        Curve::Bn128 => {
+            let alpha  = encode_g1_bn(&vk.vk_alpha_1).context("alpha_g1")?;
+            let beta   = encode_g2_bn(&vk.vk_beta_2).context("beta_g2")?;
+            let gamma  = encode_g2_bn(&vk.vk_gamma_2).context("gamma_g2")?;
+            let delta  = encode_g2_bn(&vk.vk_delta_2).context("delta_g2")?;
+
+            let ic_len = vk.ic.len() as u32;
+            let mut ic_bytes = Vec::with_capacity(vk.ic.len() * 64);
+            for (i, pt) in vk.ic.iter().enumerate() {
+                let encoded = encode_g1_bn(pt).with_context(|| format!("IC[{i}]"))?;
+                ic_bytes.extend_from_slice(&encoded);
+            }
+
+            let mut out = Vec::with_capacity(64 + 128 * 3 + 4 + ic_bytes.len());
+            out.extend_from_slice(&alpha);
+            out.extend_from_slice(&beta);
+            out.extend_from_slice(&gamma);
+            out.extend_from_slice(&delta);
+            out.extend_from_slice(&ic_len.to_le_bytes());
+            out.extend_from_slice(&ic_bytes);
+            Ok(out)
+        }
+        Curve::Bls12_381 => {
+            let alpha  = encode_g1_bls(&vk.vk_alpha_1).context("alpha_g1")?;
+            let beta   = encode_g2_bls(&vk.vk_beta_2).context("beta_g2")?;
+            let gamma  = encode_g2_bls(&vk.vk_gamma_2).context("gamma_g2")?;
+            let delta  = encode_g2_bls(&vk.vk_delta_2).context("delta_g2")?;
+
+            let ic_len = vk.ic.len() as u32;
+            let mut ic_bytes = Vec::with_capacity(vk.ic.len() * 96);
+            for (i, pt) in vk.ic.iter().enumerate() {
+                let encoded = encode_g1_bls(pt).with_context(|| format!("IC[{i}]"))?;
+                ic_bytes.extend_from_slice(&encoded);
+            }
+
+            let mut out = Vec::with_capacity(96 + 192 * 3 + 4 + ic_bytes.len());
+            out.extend_from_slice(&alpha);
+            out.extend_from_slice(&beta);
+            out.extend_from_slice(&gamma);
+            out.extend_from_slice(&delta);
+            out.extend_from_slice(&ic_len.to_le_bytes());
+            out.extend_from_slice(&ic_bytes);
+            Ok(out)
+        }
+        c => bail!("vkey serialization not supported for curve {c}"),
+    }
 }
 
 // ── Default INTERFACE (derived from vkey nPublic) ─────────────────────────────
@@ -197,9 +258,17 @@ pub fn run(args: BuildArgs) -> Result<()> {
             snarkjs_vk.protocol, args.protocol
         );
     }
+    if snarkjs_vk.curve.to_lowercase() != args.curve.to_lowercase() {
+        bail!(
+            "curve mismatch: vkey says '{}', you specified '{}'",
+            snarkjs_vk.curve, args.curve
+        );
+    }
 
     // ── Convert vkey to binary ────────────────────────────────────────────────
-    let vkey_binary = serialize_vkey_binary(&snarkjs_vk)
+    let curve = zac_core::types::Curve::from_str_meta(&snarkjs_vk.curve.to_lowercase())
+        .map_err(|e| anyhow::anyhow!("unknown curve in vkey.json: {e}"))?;
+    let vkey_binary = serialize_vkey_binary(&snarkjs_vk, curve)
         .context("serializing vkey to binary")?;
 
     // ── Build META ────────────────────────────────────────────────────────────

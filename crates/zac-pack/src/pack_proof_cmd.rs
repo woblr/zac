@@ -13,9 +13,12 @@ use anyhow::{bail, Context, Result};
 use clap::Args;
 use serde_json::Value;
 use zac_core::{
-    types::Protocol,
+    types::{Curve, Protocol},
     ZacFile, ZacProofFile,
-    zac_proof::{G1Bytes, G2Bytes, Groth16ProofBytes, ProofData},
+    zac_proof::{
+        G1Bytes, G1BytesBls, G2Bytes, G2BytesBls,
+        Groth16ProofBytes, Groth16ProofBytesBls12381, ProofData,
+    },
 };
 
 // ── Args ──────────────────────────────────────────────────────────────────────
@@ -50,11 +53,11 @@ pub struct PackProofArgs {
 // snarkjs verified for non-zero inputs only when the signal was a byte-order
 // palindrome.
 
-fn decimal_to_be32_fq(s: &str) -> Result<[u8; 32]> {
+fn decimal_to_be32_fq_bn(s: &str) -> Result<[u8; 32]> {
     use ark_bn254::Fq;
     use ark_ff::{BigInteger, PrimeField};
     use std::str::FromStr;
-    let fq  = Fq::from_str(s).map_err(|_| anyhow::anyhow!("invalid base field (Fq) element: {s}"))?;
+    let fq  = Fq::from_str(s).map_err(|_| anyhow::anyhow!("invalid BN254 Fq: {s}"))?;
     let be  = fq.into_bigint().to_bytes_be();
     let src = &be[be.len().saturating_sub(32)..];
     let mut out = [0u8; 32];
@@ -62,11 +65,23 @@ fn decimal_to_be32_fq(s: &str) -> Result<[u8; 32]> {
     Ok(out)
 }
 
-fn decimal_to_le32_fr(s: &str) -> Result<[u8; 32]> {
+fn decimal_to_be48_fq_bls(s: &str) -> Result<[u8; 48]> {
+    use ark_bls12_381::Fq;
+    use ark_ff::{BigInteger, PrimeField};
+    use std::str::FromStr;
+    let fq = Fq::from_str(s).map_err(|_| anyhow::anyhow!("invalid BLS12-381 Fq: {s}"))?;
+    let be = fq.into_bigint().to_bytes_be();
+    let src = &be[be.len().saturating_sub(48)..];
+    let mut out = [0u8; 48];
+    out[48 - src.len()..].copy_from_slice(src);
+    Ok(out)
+}
+
+fn decimal_to_le32_fr_bn(s: &str) -> Result<[u8; 32]> {
     use ark_bn254::Fr;
     use ark_ff::{BigInteger, PrimeField};
     use std::str::FromStr;
-    let fr = Fr::from_str(s).map_err(|_| anyhow::anyhow!("invalid scalar field (Fr) element: {s}"))?;
+    let fr = Fr::from_str(s).map_err(|_| anyhow::anyhow!("invalid BN254 Fr: {s}"))?;
     let le = fr.into_bigint().to_bytes_le();
     let mut out = [0u8; 32];
     let n = le.len().min(32);
@@ -74,26 +89,60 @@ fn decimal_to_le32_fr(s: &str) -> Result<[u8; 32]> {
     Ok(out)
 }
 
-fn parse_g1_json(coords: &[String]) -> Result<G1Bytes> {
-    let x = decimal_to_be32_fq(coords.get(0).context("G1 x missing")?)?;
-    let y = decimal_to_be32_fq(coords.get(1).context("G1 y missing")?)?;
+fn decimal_to_le32_fr_bls(s: &str) -> Result<[u8; 32]> {
+    use ark_bls12_381::Fr;
+    use ark_ff::{BigInteger, PrimeField};
+    use std::str::FromStr;
+    let fr = Fr::from_str(s).map_err(|_| anyhow::anyhow!("invalid BLS12-381 Fr: {s}"))?;
+    let le = fr.into_bigint().to_bytes_le();
+    let mut out = [0u8; 32];
+    let n = le.len().min(32);
+    out[..n].copy_from_slice(&le[..n]);
+    Ok(out)
+}
+
+fn parse_g1_bn_json(coords: &[String]) -> Result<G1Bytes> {
+    let x = decimal_to_be32_fq_bn(coords.get(0).context("G1 x missing")?)?;
+    let y = decimal_to_be32_fq_bn(coords.get(1).context("G1 y missing")?)?;
     let mut buf = [0u8; 64];
     buf[0..32].copy_from_slice(&x);
     buf[32..64].copy_from_slice(&y);
     Ok(G1Bytes(buf))
 }
 
-fn parse_g2_json(coords: &[Vec<String>]) -> Result<G2Bytes> {
-    let x0 = decimal_to_be32_fq(coords[0].get(0).context("G2 x.c0 missing")?)?;
-    let x1 = decimal_to_be32_fq(coords[0].get(1).context("G2 x.c1 missing")?)?;
-    let y0 = decimal_to_be32_fq(coords[1].get(0).context("G2 y.c0 missing")?)?;
-    let y1 = decimal_to_be32_fq(coords[1].get(1).context("G2 y.c1 missing")?)?;
+fn parse_g2_bn_json(coords: &[Vec<String>]) -> Result<G2Bytes> {
+    let x0 = decimal_to_be32_fq_bn(coords[0].get(0).context("G2 x.c0 missing")?)?;
+    let x1 = decimal_to_be32_fq_bn(coords[0].get(1).context("G2 x.c1 missing")?)?;
+    let y0 = decimal_to_be32_fq_bn(coords[1].get(0).context("G2 y.c0 missing")?)?;
+    let y1 = decimal_to_be32_fq_bn(coords[1].get(1).context("G2 y.c1 missing")?)?;
     let mut buf = [0u8; 128];
     buf[0..32].copy_from_slice(&x0);
     buf[32..64].copy_from_slice(&x1);
     buf[64..96].copy_from_slice(&y0);
     buf[96..128].copy_from_slice(&y1);
     Ok(G2Bytes(buf))
+}
+
+fn parse_g1_bls_json(coords: &[String]) -> Result<G1BytesBls> {
+    let x = decimal_to_be48_fq_bls(coords.get(0).context("G1 x missing")?)?;
+    let y = decimal_to_be48_fq_bls(coords.get(1).context("G1 y missing")?)?;
+    let mut buf = [0u8; 96];
+    buf[0..48].copy_from_slice(&x);
+    buf[48..96].copy_from_slice(&y);
+    Ok(G1BytesBls(buf))
+}
+
+fn parse_g2_bls_json(coords: &[Vec<String>]) -> Result<G2BytesBls> {
+    let x0 = decimal_to_be48_fq_bls(coords[0].get(0).context("G2 x.c0 missing")?)?;
+    let x1 = decimal_to_be48_fq_bls(coords[0].get(1).context("G2 x.c1 missing")?)?;
+    let y0 = decimal_to_be48_fq_bls(coords[1].get(0).context("G2 y.c0 missing")?)?;
+    let y1 = decimal_to_be48_fq_bls(coords[1].get(1).context("G2 y.c1 missing")?)?;
+    let mut buf = [0u8; 192];
+    buf[0..48].copy_from_slice(&x0);
+    buf[48..96].copy_from_slice(&x1);
+    buf[96..144].copy_from_slice(&y0);
+    buf[144..192].copy_from_slice(&y1);
+    Ok(G2BytesBls(buf))
 }
 
 // ── Command ───────────────────────────────────────────────────────────────────
@@ -123,66 +172,86 @@ pub fn run(args: PackProofArgs) -> Result<()> {
         .unwrap_or("bn128")
         .to_lowercase();
 
-    // Parse public signals — LE-encoded Fr, matching what the verifier
-    // expects in `Fr::deserialize_compressed`. snarkjs emits decimal strings.
+    let circuit_curve = zac.meta.curve().map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    // Public signals: LE-encoded Fr, matching `Fr::deserialize_compressed`.
+    // The Fr modulus depends on the curve, so we parse with the matching crate.
+    let signal_decoder: fn(&str) -> Result<[u8; 32]> = match circuit_curve {
+        Curve::Bn128     => decimal_to_le32_fr_bn,
+        Curve::Bls12_381 => decimal_to_le32_fr_bls,
+        c => bail!("unsupported curve for pack-proof: {c}"),
+    };
+
     let public_signals: Vec<[u8; 32]> = public_json
         .as_array()
         .context("public.json must be an array")?
         .iter()
         .map(|v| {
             let s = v.as_str().context("public signal must be a string")?;
-            decimal_to_le32_fr(s)
+            signal_decoder(s)
         })
         .collect::<Result<Vec<_>>>()?;
-
-    let circuit_curve = zac.meta.curve().map_err(|e| anyhow::anyhow!("{e}"))?;
 
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
 
-    // Build proof data based on protocol
+    // Helper: pull pi_a/pi_b/pi_c decimal-string coords out of proof.json.
+    let groth16_coords = |json: &Value| -> Result<(Vec<String>, Vec<Vec<String>>, Vec<String>)> {
+        let pi_a = json["pi_a"]
+            .as_array().context("pi_a missing")?
+            .iter().enumerate()
+            .map(|(i, v)| v.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| anyhow::anyhow!("pi_a[{i}] must be a decimal string")))
+            .collect::<Result<Vec<_>>>()?;
+        let pi_b: Vec<Vec<String>> = json["pi_b"]
+            .as_array().context("pi_b missing")?
+            .iter().enumerate()
+            .map(|(i, row)| {
+                row.as_array()
+                    .with_context(|| format!("pi_b[{i}] must be an array"))?
+                    .iter().enumerate()
+                    .map(|(j, v)| v.as_str()
+                        .map(str::to_string)
+                        .ok_or_else(|| anyhow::anyhow!("pi_b[{i}][{j}] must be a decimal string")))
+                    .collect::<Result<Vec<_>>>()
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let pi_c = json["pi_c"]
+            .as_array().context("pi_c missing")?
+            .iter().enumerate()
+            .map(|(i, v)| v.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| anyhow::anyhow!("pi_c[{i}] must be a decimal string")))
+            .collect::<Result<Vec<_>>>()?;
+        Ok((pi_a, pi_b, pi_c))
+    };
+
+    // Build proof data based on protocol (and curve, for Groth16)
     let (proof_data, protocol, curve) = match protocol_str.as_str() {
         "groth16" => {
-            // snarkjs proof.json encodes Fq coords as decimal strings. A non-string
-            // value indicates either a corrupt proof file or a different schema —
-            // either way, silently defaulting to "0" would produce a different
-            // proof that happens to be syntactically well-formed.
-            let pi_a = proof_json["pi_a"]
-                .as_array().context("pi_a missing")?
-                .iter().enumerate()
-                .map(|(i, v)| v.as_str()
-                    .map(str::to_string)
-                    .ok_or_else(|| anyhow::anyhow!("pi_a[{i}] must be a decimal string")))
-                .collect::<Result<Vec<_>>>()?;
-            let pi_b: Vec<Vec<String>> = proof_json["pi_b"]
-                .as_array().context("pi_b missing")?
-                .iter().enumerate()
-                .map(|(i, row)| {
-                    row.as_array()
-                        .with_context(|| format!("pi_b[{i}] must be an array"))?
-                        .iter().enumerate()
-                        .map(|(j, v)| v.as_str()
-                            .map(str::to_string)
-                            .ok_or_else(|| anyhow::anyhow!("pi_b[{i}][{j}] must be a decimal string")))
-                        .collect::<Result<Vec<_>>>()
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let pi_c = proof_json["pi_c"]
-                .as_array().context("pi_c missing")?
-                .iter().enumerate()
-                .map(|(i, v)| v.as_str()
-                    .map(str::to_string)
-                    .ok_or_else(|| anyhow::anyhow!("pi_c[{i}] must be a decimal string")))
-                .collect::<Result<Vec<_>>>()?;
-
-            let g16 = Groth16ProofBytes {
-                pi_a: parse_g1_json(&pi_a)?,
-                pi_b: parse_g2_json(&pi_b)?,
-                pi_c: parse_g1_json(&pi_c)?,
-            };
-            (ProofData::Groth16(g16), Protocol::Groth16, circuit_curve)
+            let (pi_a, pi_b, pi_c) = groth16_coords(&proof_json)?;
+            match circuit_curve {
+                Curve::Bn128 => {
+                    let g16 = Groth16ProofBytes {
+                        pi_a: parse_g1_bn_json(&pi_a)?,
+                        pi_b: parse_g2_bn_json(&pi_b)?,
+                        pi_c: parse_g1_bn_json(&pi_c)?,
+                    };
+                    (ProofData::Groth16(g16), Protocol::Groth16, Curve::Bn128)
+                }
+                Curve::Bls12_381 => {
+                    let g16 = Groth16ProofBytesBls12381 {
+                        pi_a: parse_g1_bls_json(&pi_a)?,
+                        pi_b: parse_g2_bls_json(&pi_b)?,
+                        pi_c: parse_g1_bls_json(&pi_c)?,
+                    };
+                    (ProofData::Groth16Bls12381(g16), Protocol::Groth16, Curve::Bls12_381)
+                }
+                c => bail!("Groth16 unsupported on curve {c}"),
+            }
         }
 
         "plonk" => {
