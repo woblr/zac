@@ -10,6 +10,26 @@ pub const SUPPORTED_MAJOR: u8 = 1;
 /// Size of a single section index entry in bytes.
 pub const SECTION_INDEX_ENTRY_SIZE: usize = 12;
 
+// ── Parser safety limits ─────────────────────────────────────────────────────
+//
+// These bound the work an attacker-controlled `.zac` / `.zacproof` can force
+// us to perform during parsing. Honest files are well below all of these.
+
+/// Maximum size of a single decompressed section. Caps zstd decompression
+/// bombs (a tiny compressed payload that expands to gigabytes).
+pub const MAX_SECTION_DECOMPRESSED_SIZE: usize = 256 * 1024 * 1024; // 256 MiB
+
+/// Maximum size for the META JSON section. META is a small descriptor —
+/// 1 MiB is two orders of magnitude above realistic use.
+pub const MAX_META_JSON_SIZE: usize = 1 * 1024 * 1024; // 1 MiB
+
+/// Maximum number of public signals in a `.zacproof`. Real circuits have
+/// dozens; 4096 absorbs application-circuit lookups without being exploitable.
+pub const MAX_PUBLIC_SIGNALS: usize = 4096;
+
+/// Maximum Halo2 transcript length in a `.zacproof`.
+pub const MAX_HALO2_PROOF_SIZE: usize = 16 * 1024 * 1024; // 16 MiB
+
 // ── Flags ────────────────────────────────────────────────────────────────────
 
 pub struct ZacFlags(pub u16);

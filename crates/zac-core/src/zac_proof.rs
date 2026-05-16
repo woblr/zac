@@ -4,7 +4,7 @@ pub use crate::protocols::halo2::Halo2ProofBytes;
 
 use crate::{
     error::{ZacError, ZacResult},
-    types::{Curve, Protocol, MAGIC_ZAP, SUPPORTED_MAJOR},
+    types::{Curve, Protocol, MAGIC_ZAP, MAX_PUBLIC_SIGNALS, SUPPORTED_MAJOR},
 };
 
 // ── Raw curve points (big-endian bytes, as stored in file) ────────────────────
@@ -277,6 +277,15 @@ impl ZacProofFile {
         }
 
         let flags    = u16::from_le_bytes([bytes[6], bytes[7]]);
+        // .zacproof header flags are reserved in v1; reject non-zero values
+        // so a future bit cannot quietly change verifier semantics on an old
+        // verifier that didn't know what the bit meant.
+        if flags != 0 {
+            return Err(ZacError::PointDeserialize(format!(
+                ".zacproof reserved flags must be 0, got 0x{flags:04X}"
+            )));
+        }
+
         let protocol = Protocol::from_byte(bytes[40])?;
         let curve    = Curve::from_byte(bytes[41])?;
 
@@ -285,6 +294,11 @@ impl ZacProofFile {
 
         let timestamp    = u64::from_le_bytes(bytes[42..50].try_into().unwrap());
         let public_count = u16::from_le_bytes([bytes[50], bytes[51]]) as usize;
+        if public_count > MAX_PUBLIC_SIGNALS {
+            return Err(ZacError::PointDeserialize(format!(
+                "public_count {public_count} exceeds cap of {MAX_PUBLIC_SIGNALS}"
+            )));
+        }
 
         // CRC32 (last 4 bytes)
         let checksum_offset = bytes.len() - 4;

@@ -42,7 +42,7 @@
 use crate::{
     error::{ZacError, ZacResult},
     protocols::ProofSystem,
-    types::{Curve, Protocol},
+    types::{Curve, Protocol, MAX_HALO2_PROOF_SIZE, MAX_PUBLIC_SIGNALS},
 };
 
 // ── Halo2 proof bytes (variable-length) ───────────────────────────────────────
@@ -82,6 +82,13 @@ impl Halo2ProofBytes {
             return Err(ZacError::UnexpectedEof { offset: 6 });
         }
         let proof_len = u32::from_le_bytes(data[0..4].try_into().unwrap()) as usize;
+        // Cap the declared transcript size before any allocation. A `u32::MAX`
+        // here would otherwise force a ~4 GiB allocation on parse.
+        if proof_len > MAX_HALO2_PROOF_SIZE {
+            return Err(ZacError::PointDeserialize(format!(
+                "Halo2 proof_len {proof_len} exceeds limit {MAX_HALO2_PROOF_SIZE}"
+            )));
+        }
         if data.len() < 4 + proof_len + 2 {
             return Err(ZacError::UnexpectedEof { offset: 4 + proof_len + 2 });
         }
@@ -91,6 +98,7 @@ impl Halo2ProofBytes {
 
         let mut cursor = 6 + proof_len;
         let mut instances = Vec::with_capacity(ncols);
+        let mut total_instance_count: usize = 0;
 
         for _ in 0..ncols {
             if data.len() < cursor + 2 {
@@ -98,6 +106,13 @@ impl Halo2ProofBytes {
             }
             let col_len = u16::from_le_bytes(data[cursor..cursor + 2].try_into().unwrap()) as usize;
             cursor += 2;
+
+            total_instance_count = total_instance_count.saturating_add(col_len);
+            if total_instance_count > MAX_PUBLIC_SIGNALS {
+                return Err(ZacError::PointDeserialize(format!(
+                    "Halo2 instances exceed cap of {MAX_PUBLIC_SIGNALS}"
+                )));
+            }
 
             if data.len() < cursor + col_len * 32 {
                 return Err(ZacError::UnexpectedEof { offset: cursor + col_len * 32 });
