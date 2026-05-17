@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::Cursor,
+    io::{Cursor, Read},
     path::Path,
 };
 
@@ -9,10 +9,35 @@ use sha2::{Digest, Sha256};
 use crate::{
     error::{ZacError, ZacResult},
     types::{
-        InterfaceSection, MetaSection, SectionData, SectionEntry, SectionType,
-        ZacFlags, MAGIC_ZAC, SECTION_INDEX_ENTRY_SIZE, SUPPORTED_MAJOR,
+        InterfaceSection, MetaSection, SectionData, SectionEntry, SectionType, ZacFlags, MAGIC_ZAC,
+        MAX_META_JSON_SIZE, MAX_SECTION_DECOMPRESSED_SIZE, SECTION_INDEX_ENTRY_SIZE,
+        SUPPORTED_MAJOR,
     },
 };
+
+// ── Bounded zstd decompression ───────────────────────────────────────────────
+//
+// `zstd::decode_all` has no output cap. A malicious `.zac` can carry a
+// kilobyte-sized compressed section that decompresses to gigabytes and OOM
+// the verifier. Read at most MAX+1 bytes; if MAX+1 were produced, the source
+// was over the limit (any honest section fits inside MAX).
+fn bounded_decompress(raw: &[u8]) -> ZacResult<Vec<u8>> {
+    let mut decoder = zstd::Decoder::new(Cursor::new(raw))
+        .map_err(|e| ZacError::DecompressError(e.to_string()))?;
+    let cap = MAX_SECTION_DECOMPRESSED_SIZE as u64;
+    let mut limited = decoder.by_ref().take(cap + 1);
+    let mut out = Vec::new();
+    limited
+        .read_to_end(&mut out)
+        .map_err(|e| ZacError::DecompressError(e.to_string()))?;
+    if out.len() > MAX_SECTION_DECOMPRESSED_SIZE {
+        return Err(ZacError::DecompressError(format!(
+            "section decompresses to more than {} bytes (cap)",
+            MAX_SECTION_DECOMPRESSED_SIZE,
+        )));
+    }
+    Ok(out)
+}
 
 // ── Public struct ─────────────────────────────────────────────────────────────
 
@@ -21,15 +46,15 @@ use crate::{
 pub struct ZacFile {
     pub version_major: u8,
     pub version_minor: u8,
-    pub flags:         u16,
-    pub meta:          MetaSection,
-    pub interface:     InterfaceSection,
+    pub flags: u16,
+    pub meta: MetaSection,
+    pub interface: InterfaceSection,
     /// Raw (decompressed) verification key bytes.
-    pub vkey_bytes:    Vec<u8>,
+    pub vkey_bytes: Vec<u8>,
     /// Raw (decompressed) WASM bytes, absent when HAS_WASM flag is 0.
-    pub wasm_bytes:    Option<Vec<u8>>,
+    pub wasm_bytes: Option<Vec<u8>>,
     /// SHA-256 of the entire file excluding the final 4-byte checksum.
-    pub file_hash:     [u8; 32],
+    pub file_hash: [u8; 32],
 }
 
 impl ZacFile {
@@ -51,22 +76,25 @@ impl ZacFile {
         }
 
         // ── Version ───────────────────────────────────────────────────────────
-        let version_raw    = u16::from_le_bytes([bytes[4], bytes[5]]);
-        let version_major  = (version_raw >> 8) as u8;
-        let version_minor  = (version_raw & 0xFF) as u8;
+        let version_raw = u16::from_le_bytes([bytes[4], bytes[5]]);
+        let version_major = (version_raw >> 8) as u8;
+        let version_minor = (version_raw & 0xFF) as u8;
 
         if version_major != SUPPORTED_MAJOR {
-            return Err(ZacError::UnsupportedVersion { major: version_major, minor: version_minor });
+            return Err(ZacError::UnsupportedVersion {
+                major: version_major,
+                minor: version_minor,
+            });
         }
 
         // ── Flags ─────────────────────────────────────────────────────────────
-        let flags      = u16::from_le_bytes([bytes[6], bytes[7]]);
-        let zac_flags  = ZacFlags(flags);
+        let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
+        let zac_flags = ZacFlags(flags);
 
         // ── Section count ─────────────────────────────────────────────────────
         let section_count = bytes[8] as usize;
-        let index_start   = 9_usize;
-        let index_end     = index_start + section_count * SECTION_INDEX_ENTRY_SIZE;
+        let index_start = 9_usize;
+        let index_end = index_start + section_count * SECTION_INDEX_ENTRY_SIZE;
 
         if bytes.len() < index_end + 4 {
             return Err(ZacError::UnexpectedEof { offset: index_end });
@@ -75,7 +103,9 @@ impl ZacFile {
         // ── CRC32 checksum ────────────────────────────────────────────────────
         let checksum_offset = bytes.len() - 4;
         let stored_crc = u32::from_le_bytes(
-            bytes[checksum_offset..checksum_offset + 4].try_into().unwrap(),
+            bytes[checksum_offset..checksum_offset + 4]
+                .try_into()
+                .unwrap(),
         );
         let computed_crc = crc32fast::hash(&bytes[..checksum_offset]);
         if stored_crc != computed_crc {
@@ -93,12 +123,54 @@ impl ZacFile {
             let base = index_start + i * SECTION_INDEX_ENTRY_SIZE;
             let e = &bytes[base..base + SECTION_INDEX_ENTRY_SIZE];
 
-            let section_type  = SectionType::from_byte(e[0])?;
-            let offset        = u32::from_le_bytes(e[1..5].try_into().unwrap());
-            let size          = u32::from_le_bytes(e[5..9].try_into().unwrap());
+            let section_type = SectionType::from_byte(e[0])?;
+            let offset = u32::from_le_bytes(e[1..5].try_into().unwrap());
+            let size = u32::from_le_bytes(e[5..9].try_into().unwrap());
             let section_flags = [e[9], e[10], e[11]];
 
-            entries.push(SectionEntry { section_type, offset, size, section_flags });
+            entries.push(SectionEntry {
+                section_type,
+                offset,
+                size,
+                section_flags,
+            });
+        }
+
+        // Every section must live entirely between the header and the trailing
+        // CRC, and sections must not overlap. Overlap is not just sloppy: it
+        // lets a single byte range be reinterpreted under multiple section
+        // types, which would let a malicious file present different content
+        // to different parsers.
+        {
+            let mut by_offset = entries.clone();
+            by_offset.sort_by_key(|e| e.offset);
+            for w in by_offset.windows(2) {
+                let end = (w[0].offset as usize).saturating_add(w[0].size as usize);
+                if end > w[1].offset as usize {
+                    return Err(ZacError::PointDeserialize(format!(
+                        "sections overlap: {:?} [{}..{}) into {:?} @ {}",
+                        w[0].section_type, w[0].offset, end, w[1].section_type, w[1].offset,
+                    )));
+                }
+            }
+            // Final section's end must not exceed the body (before checksum).
+            if let Some(last) = by_offset.last() {
+                let end = (last.offset as usize).saturating_add(last.size as usize);
+                if end > checksum_offset {
+                    return Err(ZacError::PointDeserialize(format!(
+                        "section {:?} runs past file body ({} > {})",
+                        last.section_type, end, checksum_offset,
+                    )));
+                }
+                // And not into the section index either.
+                let body_start = index_end;
+                if (last.offset as usize) < body_start {
+                    return Err(ZacError::PointDeserialize(format!(
+                        "section {:?} overlaps header/index (offset {} < {})",
+                        last.section_type, last.offset, body_start,
+                    )));
+                }
+            }
         }
 
         // ── Read + decompress each section ────────────────────────────────────
@@ -106,7 +178,7 @@ impl ZacFile {
 
         let read_section = |entry: &SectionEntry| -> ZacResult<SectionData> {
             let start = entry.offset as usize;
-            let end   = start + entry.size as usize;
+            let end = start + entry.size as usize;
 
             if bytes.len() < end {
                 return Err(ZacError::UnexpectedEof { offset: end });
@@ -115,13 +187,15 @@ impl ZacFile {
             let raw = &bytes[start..end];
 
             let data = if entry.is_compressed() || global_compressed {
-                zstd::decode_all(Cursor::new(raw))
-                    .map_err(|e| ZacError::DecompressError(e.to_string()))?
+                bounded_decompress(raw)?
             } else {
                 raw.to_vec()
             };
 
-            Ok(SectionData { section_type: entry.section_type, data })
+            Ok(SectionData {
+                section_type: entry.section_type,
+                data,
+            })
         };
 
         // ── Locate required sections ──────────────────────────────────────────
@@ -136,36 +210,57 @@ impl ZacFile {
 
         // VKEY is required when HAS_VKEY flag is set
         let vkey_entry = if zac_flags.has_vkey() {
-            Some(find(SectionType::Vkey).ok_or_else(|| ZacError::MissingSection {
-                section_type: "VKEY".into(),
-            })?)
+            Some(
+                find(SectionType::Vkey).ok_or_else(|| ZacError::MissingSection {
+                    section_type: "VKEY".into(),
+                })?,
+            )
         } else {
             None
         };
 
         let wasm_entry = if zac_flags.has_wasm() {
-            Some(find(SectionType::Wasm).ok_or_else(|| ZacError::MissingSection {
-                section_type: "WASM".into(),
-            })?)
+            Some(
+                find(SectionType::Wasm).ok_or_else(|| ZacError::MissingSection {
+                    section_type: "WASM".into(),
+                })?,
+            )
         } else {
             None
         };
 
         // ── Deserialize ───────────────────────────────────────────────────────
-        let meta_sec  = read_section(meta_entry)?;
+        let meta_sec = read_section(meta_entry)?;
         let iface_sec = read_section(iface_entry)?;
 
-        let meta:      MetaSection      = serde_json::from_slice(&meta_sec.data)?;
+        // META is a small descriptor; reject pathologically large blobs that
+        // would force serde_json to allocate before any structural validation.
+        if meta_sec.data.len() > MAX_META_JSON_SIZE {
+            return Err(ZacError::DecompressError(format!(
+                "META JSON section is {} bytes, exceeds limit of {}",
+                meta_sec.data.len(),
+                MAX_META_JSON_SIZE,
+            )));
+        }
+        if iface_sec.data.len() > MAX_META_JSON_SIZE {
+            return Err(ZacError::DecompressError(format!(
+                "INTERFACE JSON section is {} bytes, exceeds limit of {}",
+                iface_sec.data.len(),
+                MAX_META_JSON_SIZE,
+            )));
+        }
+
+        let meta: MetaSection = serde_json::from_slice(&meta_sec.data)?;
         let interface: InterfaceSection = serde_json::from_slice(&iface_sec.data)?;
 
         let vkey_bytes = match vkey_entry {
             Some(e) => read_section(e)?.data,
-            None    => Vec::new(),
+            None => Vec::new(),
         };
 
         let wasm_bytes = match wasm_entry {
             Some(e) => Some(read_section(e)?.data),
-            None    => None,
+            None => None,
         };
 
         Ok(Self {
@@ -194,25 +289,22 @@ impl ZacFile {
         let compress = ZacFlags(self.flags).compressed();
 
         // Prepare section payloads
-        let meta_json  = serde_json::to_vec(&self.meta)?;
+        let meta_json = serde_json::to_vec(&self.meta)?;
         let iface_json = serde_json::to_vec(&self.interface)?;
 
         let maybe_compress = |raw: &[u8]| -> ZacResult<Vec<u8>> {
             if compress {
-                zstd::encode_all(raw, 3)
-                    .map_err(|e| ZacError::DecompressError(e.to_string()))
+                zstd::encode_all(raw, 3).map_err(|e| ZacError::DecompressError(e.to_string()))
             } else {
                 Ok(raw.to_vec())
             }
         };
 
-        let meta_data  = maybe_compress(&meta_json)?;
+        let meta_data = maybe_compress(&meta_json)?;
         let iface_data = maybe_compress(&iface_json)?;
-        let vkey_data  = maybe_compress(&self.vkey_bytes)?;
-        let wasm_data: Option<Vec<u8>> = self.wasm_bytes
-            .as_deref()
-            .map(|w| maybe_compress(w))
-            .transpose()?;
+        let vkey_data = maybe_compress(&self.vkey_bytes)?;
+        let wasm_data: Option<Vec<u8>> =
+            self.wasm_bytes.as_deref().map(maybe_compress).transpose()?;
 
         // Build section list
         struct Section {
@@ -221,17 +313,29 @@ impl ZacFile {
         }
 
         let mut sections = vec![
-            Section { kind: SectionType::Meta,      data: meta_data  },
-            Section { kind: SectionType::Interface, data: iface_data },
-            Section { kind: SectionType::Vkey,      data: vkey_data  },
+            Section {
+                kind: SectionType::Meta,
+                data: meta_data,
+            },
+            Section {
+                kind: SectionType::Interface,
+                data: iface_data,
+            },
+            Section {
+                kind: SectionType::Vkey,
+                data: vkey_data,
+            },
         ];
         if let Some(w) = wasm_data {
-            sections.push(Section { kind: SectionType::Wasm, data: w });
+            sections.push(Section {
+                kind: SectionType::Wasm,
+                data: w,
+            });
         }
 
         let section_count = sections.len() as u8;
-        let index_size    = section_count as usize * SECTION_INDEX_ENTRY_SIZE;
-        let header_size   = 9 + index_size;
+        let index_size = section_count as usize * SECTION_INDEX_ENTRY_SIZE;
+        let header_size = 9 + index_size;
 
         // Calculate offsets for each section
         let mut cursor = header_size;

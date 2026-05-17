@@ -26,10 +26,10 @@ pub struct ExtractArgs {
 }
 
 pub fn run(args: ExtractArgs) -> Result<()> {
-    let bytes = fs::read(&args.input)
-        .with_context(|| format!("reading {}", args.input.display()))?;
-    let zac = ZacFile::parse(&bytes)
-        .with_context(|| format!("parsing {}", args.input.display()))?;
+    let bytes =
+        fs::read(&args.input).with_context(|| format!("reading {}", args.input.display()))?;
+    let zac =
+        ZacFile::parse(&bytes).with_context(|| format!("parsing {}", args.input.display()))?;
 
     let mut extracted = 0usize;
 
@@ -54,11 +54,7 @@ pub fn run(args: ExtractArgs) -> Result<()> {
             Some(wasm) => {
                 fs::write(wasm_out, wasm)
                     .with_context(|| format!("writing {}", wasm_out.display()))?;
-                println!(
-                    "  WASM → {} ({} bytes)",
-                    wasm_out.display(),
-                    wasm.len()
-                );
+                println!("  WASM → {} ({} bytes)", wasm_out.display(), wasm.len());
                 extracted += 1;
             }
             None => {
@@ -89,10 +85,10 @@ pub fn run(args: ExtractArgs) -> Result<()> {
         println!("  Available sections in {}:", args.input.display());
         println!("    VKEY   : {} bytes", zac.vkey_bytes.len());
         match &zac.wasm_bytes {
-            Some(w)  => println!("    WASM   : {} bytes (embedded)", w.len()),
+            Some(w) => println!("    WASM   : {} bytes (embedded)", w.len()),
             None => match &zac.meta.wasm_url {
                 Some(u) => println!("    WASM   : not embedded, url = {u}"),
-                None    => println!("    WASM   : not present"),
+                None => println!("    WASM   : not present"),
             },
         }
     }

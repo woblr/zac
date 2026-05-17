@@ -17,25 +17,32 @@ pub struct VerifyArgs {
 
 pub fn run(args: VerifyArgs) -> Result<()> {
     println!("  loading  {}", args.zac.display());
-    let zac = ZacFile::load(&args.zac)
-        .with_context(|| format!("loading {}", args.zac.display()))?;
+    let zac =
+        ZacFile::load(&args.zac).with_context(|| format!("loading {}", args.zac.display()))?;
 
     println!("  loading  {}", args.proof.display());
     let proof = ZacProofFile::load(&args.proof)
         .with_context(|| format!("loading {}", args.proof.display()))?;
 
-    println!("  circuit  : {} ({} / {})", zac.meta.name, zac.meta.protocol, zac.meta.curve);
+    println!(
+        "  circuit  : {} ({} / {})",
+        zac.meta.name, zac.meta.protocol, zac.meta.curve
+    );
     println!("  public signals : {}", proof.public_signal_count());
 
     println!("  verifying …");
 
+    // Exit codes:
+    //   0  → proof accepted
+    //   2  → proof rejected (mathematical check failed: InvalidProof)
+    //   1  → structural / I/O / parser error (handled by main.rs)
     match verify(&zac, &proof) {
-        Ok(true)  => {
+        Ok(()) => {
             println!();
             println!("  ✓  VALID  — proof is accepted");
             Ok(())
         }
-        Ok(false) => {
+        Err(zac_core::ZacError::InvalidProof) => {
             println!();
             eprintln!("  ✗  INVALID — proof rejected (mathematical check failed)");
             std::process::exit(2);

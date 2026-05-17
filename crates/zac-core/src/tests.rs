@@ -1,42 +1,59 @@
 use crate::{
     types::{Curve, InterfaceSection, MetaSection, Protocol, SignalDef, ZacFlags},
-    zac_file::ZacFile,
-    zac_proof::{Groth16ProofBytes, G1Bytes, G2Bytes, ProofData, ZacProofFile},
     verify,
+    zac_file::ZacFile,
+    zac_proof::{G1Bytes, G2Bytes, Groth16ProofBytes, ProofData, ZacProofFile},
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 fn sample_meta() -> MetaSection {
     MetaSection {
-        name:             "test_circuit".into(),
-        version:          "1.0.0".into(),
-        protocol:         "groth16".into(),
-        curve:            "bn128".into(),
-        compiler:         "circom".into(),
+        name: "test_circuit".into(),
+        version: "1.0.0".into(),
+        protocol: "groth16".into(),
+        curve: "bn128".into(),
+        compiler: "circom".into(),
         compiler_version: "2.1.6".into(),
-        created_at:       1_735_689_600,
-        r1cs_hash:        "0xdeadbeef".into(),
-        author:           Some("test".into()),
-        description:      None,
-        wasm_url:         None,
-        wasm_hash:        None,
+        created_at: 1_735_689_600,
+        r1cs_hash: "0xdeadbeef".into(),
+        author: Some("test".into()),
+        description: None,
+        wasm_url: None,
+        wasm_hash: None,
+        vk_fingerprint: None,
     }
 }
 
 fn sample_interface() -> InterfaceSection {
     InterfaceSection {
         public_inputs: vec![
-            SignalDef { name: "min_age".into(),     kind: "uint32".into(),  index: Some(0) },
-            SignalDef { name: "merkle_root".into(), kind: "bytes32".into(), index: Some(1) },
+            SignalDef {
+                name: "min_age".into(),
+                kind: "uint32".into(),
+                index: Some(0),
+            },
+            SignalDef {
+                name: "merkle_root".into(),
+                kind: "bytes32".into(),
+                index: Some(1),
+            },
         ],
         private_inputs: vec![
-            SignalDef { name: "age".into(),    kind: "uint32".into(),  index: None },
-            SignalDef { name: "secret".into(), kind: "bytes32".into(), index: None },
+            SignalDef {
+                name: "age".into(),
+                kind: "uint32".into(),
+                index: None,
+            },
+            SignalDef {
+                name: "secret".into(),
+                kind: "bytes32".into(),
+                index: None,
+            },
         ],
-        outputs:     vec![],
+        outputs: vec![],
         constraints: 12_483,
-        wires:       12_500,
+        wires: 12_500,
     }
 }
 
@@ -66,27 +83,30 @@ fn zac_roundtrip_uncompressed() {
     let zac = ZacFile {
         version_major: 1,
         version_minor: 0,
-        flags:         ZacFlags::HAS_VKEY | ZacFlags::HAS_WASM,
-        meta:          sample_meta(),
-        interface:     sample_interface(),
-        vkey_bytes:    dummy_vkey(3),
-        wasm_bytes:    Some(b"fake wasm bytes".to_vec()),
-        file_hash:     [0u8; 32],
+        flags: ZacFlags::HAS_VKEY | ZacFlags::HAS_WASM,
+        meta: sample_meta(),
+        interface: sample_interface(),
+        vkey_bytes: dummy_vkey(3),
+        wasm_bytes: Some(b"fake wasm bytes".to_vec()),
+        file_hash: [0u8; 32],
     };
 
-    let bytes   = zac.to_bytes().expect("serialize");
-    let parsed  = ZacFile::parse(&bytes).expect("parse");
+    let bytes = zac.to_bytes().expect("serialize");
+    let parsed = ZacFile::parse(&bytes).expect("parse");
 
     assert_eq!(parsed.version_major, 1);
     assert_eq!(parsed.version_minor, 0);
-    assert_eq!(parsed.meta.name,     "test_circuit");
+    assert_eq!(parsed.meta.name, "test_circuit");
     assert_eq!(parsed.meta.protocol, "groth16");
-    assert_eq!(parsed.meta.curve,    "bn128");
+    assert_eq!(parsed.meta.curve, "bn128");
     assert_eq!(parsed.interface.public_inputs.len(), 2);
     assert_eq!(parsed.interface.private_inputs.len(), 2);
     assert_eq!(parsed.interface.constraints, 12_483);
     assert_eq!(parsed.vkey_bytes.len(), dummy_vkey(3).len());
-    assert_eq!(parsed.wasm_bytes.as_deref(), Some(b"fake wasm bytes".as_ref()));
+    assert_eq!(
+        parsed.wasm_bytes.as_deref(),
+        Some(b"fake wasm bytes".as_ref())
+    );
     // file_hash is SHA-256 of file body — just verify it's non-zero
     assert_ne!(parsed.file_hash, [0u8; 32]);
 }
@@ -96,15 +116,15 @@ fn zac_roundtrip_compressed() {
     let zac = ZacFile {
         version_major: 1,
         version_minor: 0,
-        flags:         ZacFlags::HAS_VKEY | ZacFlags::COMPRESSED,
-        meta:          sample_meta(),
-        interface:     sample_interface(),
-        vkey_bytes:    dummy_vkey(2),
-        wasm_bytes:    None,
-        file_hash:     [0u8; 32],
+        flags: ZacFlags::HAS_VKEY | ZacFlags::COMPRESSED,
+        meta: sample_meta(),
+        interface: sample_interface(),
+        vkey_bytes: dummy_vkey(2),
+        wasm_bytes: None,
+        file_hash: [0u8; 32],
     };
 
-    let bytes  = zac.to_bytes().expect("serialize compressed");
+    let bytes = zac.to_bytes().expect("serialize compressed");
     let parsed = ZacFile::parse(&bytes).expect("parse compressed");
 
     assert_eq!(parsed.meta.name, "test_circuit");
@@ -115,10 +135,14 @@ fn zac_roundtrip_compressed() {
 #[test]
 fn zac_magic_check() {
     let mut bytes = ZacFile {
-        version_major: 1, version_minor: 0,
+        version_major: 1,
+        version_minor: 0,
         flags: ZacFlags::HAS_VKEY,
-        meta: sample_meta(), interface: sample_interface(),
-        vkey_bytes: dummy_vkey(1), wasm_bytes: None, file_hash: [0u8; 32],
+        meta: sample_meta(),
+        interface: sample_interface(),
+        vkey_bytes: dummy_vkey(1),
+        wasm_bytes: None,
+        file_hash: [0u8; 32],
     }
     .to_bytes()
     .unwrap();
@@ -131,10 +155,14 @@ fn zac_magic_check() {
 #[test]
 fn zac_checksum_detects_corruption() {
     let mut bytes = ZacFile {
-        version_major: 1, version_minor: 0,
+        version_major: 1,
+        version_minor: 0,
         flags: ZacFlags::HAS_VKEY,
-        meta: sample_meta(), interface: sample_interface(),
-        vkey_bytes: dummy_vkey(1), wasm_bytes: None, file_hash: [0u8; 32],
+        meta: sample_meta(),
+        interface: sample_interface(),
+        vkey_bytes: dummy_vkey(1),
+        wasm_bytes: None,
+        file_hash: [0u8; 32],
     }
     .to_bytes()
     .unwrap();
@@ -160,16 +188,18 @@ fn zacproof_roundtrip_groth16() {
         public_signals.clone(),
     );
 
-    let bytes  = pf.to_bytes();
+    let bytes = pf.to_bytes();
     let parsed = ZacProofFile::parse(&bytes).expect("parse proof");
 
-    assert_eq!(parsed.zac_hash,      zac_hash);
-    assert_eq!(parsed.protocol,      Protocol::Groth16);
-    assert_eq!(parsed.curve,         Curve::Bn128);
-    assert_eq!(parsed.timestamp,     1_735_689_600);
+    assert_eq!(parsed.zac_hash, zac_hash);
+    assert_eq!(parsed.protocol, Protocol::Groth16);
+    assert_eq!(parsed.curve, Curve::Bn128);
+    assert_eq!(parsed.timestamp, 1_735_689_600);
     assert_eq!(parsed.public_signals, public_signals);
 
-    let ProofData::Groth16(ref g) = parsed.proof else { panic!("wrong variant") };
+    let ProofData::Groth16(ref g) = parsed.proof else {
+        panic!("wrong variant")
+    };
     assert_eq!(g.pi_a.0, [1u8; 64]);
     assert_eq!(g.pi_b.0, [2u8; 128]);
     assert_eq!(g.pi_c.0, [3u8; 64]);
@@ -177,10 +207,8 @@ fn zacproof_roundtrip_groth16() {
 
 #[test]
 fn zacproof_magic_check() {
-    let mut bytes = ZacProofFile::new_groth16(
-        [0u8; 32], Curve::Bn128, 0, dummy_proof(), vec![],
-    )
-    .to_bytes();
+    let mut bytes =
+        ZacProofFile::new_groth16([0u8; 32], Curve::Bn128, 0, dummy_proof(), vec![]).to_bytes();
 
     bytes[0] = 0xFF;
     assert!(ZacProofFile::parse(&bytes).is_err());
@@ -188,10 +216,8 @@ fn zacproof_magic_check() {
 
 #[test]
 fn zacproof_checksum_detects_corruption() {
-    let mut bytes = ZacProofFile::new_groth16(
-        [0u8; 32], Curve::Bn128, 0, dummy_proof(), vec![],
-    )
-    .to_bytes();
+    let mut bytes =
+        ZacProofFile::new_groth16([0u8; 32], Curve::Bn128, 0, dummy_proof(), vec![]).to_bytes();
 
     let mid = bytes.len() / 2;
     bytes[mid] ^= 0xFF;
@@ -203,18 +229,22 @@ fn zacproof_checksum_detects_corruption() {
 #[test]
 fn verify_rejects_hash_mismatch() {
     let zac = ZacFile {
-        version_major: 1, version_minor: 0,
+        version_major: 1,
+        version_minor: 0,
         flags: ZacFlags::HAS_VKEY,
-        meta: sample_meta(), interface: sample_interface(),
-        vkey_bytes: dummy_vkey(3), wasm_bytes: None, file_hash: [0u8; 32],
+        meta: sample_meta(),
+        interface: sample_interface(),
+        vkey_bytes: dummy_vkey(3),
+        wasm_bytes: None,
+        file_hash: [0u8; 32],
     };
     // Serialize to get the real file_hash
     let bytes = zac.to_bytes().unwrap();
-    let zac   = ZacFile::parse(&bytes).unwrap();
+    let zac = ZacFile::parse(&bytes).unwrap();
 
     // Build proof with wrong zac_hash
     let proof = ZacProofFile::new_groth16(
-        [0xFFu8; 32],           // ← wrong hash
+        [0xFFu8; 32], // ← wrong hash
         Curve::Bn128,
         0,
         dummy_proof(),
@@ -228,13 +258,17 @@ fn verify_rejects_hash_mismatch() {
 #[test]
 fn verify_rejects_input_count_mismatch() {
     let zac = ZacFile {
-        version_major: 1, version_minor: 0,
+        version_major: 1,
+        version_minor: 0,
         flags: ZacFlags::HAS_VKEY,
-        meta: sample_meta(), interface: sample_interface(),
-        vkey_bytes: dummy_vkey(3), wasm_bytes: None, file_hash: [0u8; 32],
+        meta: sample_meta(),
+        interface: sample_interface(),
+        vkey_bytes: dummy_vkey(3),
+        wasm_bytes: None,
+        file_hash: [0u8; 32],
     };
     let bytes = zac.to_bytes().unwrap();
-    let zac   = ZacFile::parse(&bytes).unwrap();
+    let zac = ZacFile::parse(&bytes).unwrap();
 
     // interface has 2 public inputs, proof has 1
     let proof = ZacProofFile::new_groth16(
@@ -242,7 +276,7 @@ fn verify_rejects_input_count_mismatch() {
         Curve::Bn128,
         0,
         dummy_proof(),
-        vec![[0u8; 32]],  // ← only 1 signal, interface expects 2
+        vec![[0u8; 32]], // ← only 1 signal, interface expects 2
     );
 
     let err = verify(&zac, &proof).unwrap_err();

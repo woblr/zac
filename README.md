@@ -72,7 +72,15 @@ cargo build --release
 cargo test --workspace
 ```
 
-Expected output: **11 tests, 0 failures**.
+Expected output: **21 tests, 0 failures**.
+
+The suite includes:
+
+- 9 unit tests in `zac-core` (binary round-trip, magic, CRC, error paths).
+- 8 forgery-vector regression tests (off-curve / identity / non-canonical
+  Fr / reserved-flag / oversized public_count / curve-byte / magic-byte).
+- 2 Groth16 end-to-end round-trips (BN254 and BLS12-381).
+- 2 Halo2 PSE round-trips (valid + tampered).
 
 ---
 
@@ -135,15 +143,30 @@ zac-pack verify \
   --proof output.zacproof
 ```
 
-Exit codes: `0` = valid, `1` = error or invalid proof.
+Exit codes:
+
+| Code | Meaning |
+|------|---------|
+| `0`  | Proof accepted |
+| `2`  | Proof rejected by the mathematical check (`InvalidProof`) |
+| `1`  | Structural / I/O / parse error |
 
 The verifier checks (in order):
-1. CRC32 checksum of both files
-2. Magic bytes and version
+
+1. Magic bytes and version
+2. CRC32 checksum of both files
 3. SHA-256 fingerprint — proof must reference this exact `.zac`
-4. Protocol and curve match
-5. Public input count matches INTERFACE declaration
-6. Cryptographic pairing check (arkworks)
+4. Protocol and curve match between `.zacproof` header and `.zac` META
+5. `vk_fingerprint` in META matches `SHA-256(VKEY)` (when present)
+6. Public input count matches INTERFACE declaration
+7. Each G1/G2 point: on curve, not the identity, in the prime-order subgroup
+8. Each public signal decodes as canonical Fr (< modulus)
+9. Cryptographic pairing check (arkworks)
+
+The CLI dispatches Groth16 directly. Halo2 verification is exposed only
+through the library API (`zac_halo2::verify::<C>(zac, proof)`), because
+the circuit type must be supplied as a generic parameter — see the
+"Halo2 — Rust devresi" example below.
 
 ---
 

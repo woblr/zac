@@ -4,7 +4,7 @@ pub use crate::protocols::halo2::Halo2ProofBytes;
 
 use crate::{
     error::{ZacError, ZacResult},
-    types::{Curve, Protocol, MAGIC_ZAP, SUPPORTED_MAJOR},
+    types::{Curve, Protocol, MAGIC_ZAP, MAX_PUBLIC_SIGNALS, SUPPORTED_MAJOR},
 };
 
 // ── Raw curve points (big-endian bytes, as stored in file) ────────────────────
@@ -30,9 +30,9 @@ pub struct G2BytesBls(pub [u8; 192]);
 /// Raw proof elements for Groth16/BN254 (256 bytes total).
 #[derive(Debug, Clone)]
 pub struct Groth16ProofBytes {
-    pub pi_a: G1Bytes,   //  64 bytes
-    pub pi_b: G2Bytes,   // 128 bytes
-    pub pi_c: G1Bytes,   //  64 bytes
+    pub pi_a: G1Bytes, //  64 bytes
+    pub pi_b: G2Bytes, // 128 bytes
+    pub pi_c: G1Bytes, //  64 bytes
 }
 
 impl Groth16ProofBytes {
@@ -71,9 +71,9 @@ impl Groth16ProofBytes {
 /// BLS12-381 Fq is 48 bytes, so each coordinate takes 48 bytes instead of 32.
 #[derive(Debug, Clone)]
 pub struct Groth16ProofBytesBls12381 {
-    pub pi_a: G1BytesBls,  //  96 bytes
-    pub pi_b: G2BytesBls,  // 192 bytes
-    pub pi_c: G1BytesBls,  //  96 bytes
+    pub pi_a: G1BytesBls, //  96 bytes
+    pub pi_b: G2BytesBls, // 192 bytes
+    pub pi_c: G1BytesBls, //  96 bytes
 }
 
 impl Groth16ProofBytesBls12381 {
@@ -121,17 +121,20 @@ pub enum ProofData {
     Groth16Bls12381(Groth16ProofBytesBls12381),
     Halo2(Halo2ProofBytes),
     /// Raw bytes for protocols not yet fully parsed (PLONK, FFLonk).
-    Raw { protocol: Protocol, data: Vec<u8> },
+    Raw {
+        protocol: Protocol,
+        data: Vec<u8>,
+    },
 }
 
 impl ProofData {
     /// Serialize the proof payload to bytes (without header / public signals).
     pub fn to_bytes(&self) -> Vec<u8> {
         match self {
-            Self::Groth16(g)           => g.to_bytes_vec(),
-            Self::Groth16Bls12381(g)   => g.to_bytes_vec(),
-            Self::Halo2(h)             => h.to_bytes(),
-            Self::Raw { data, .. }     => data.clone(),
+            Self::Groth16(g) => g.to_bytes_vec(),
+            Self::Groth16Bls12381(g) => g.to_bytes_vec(),
+            Self::Halo2(h) => h.to_bytes(),
+            Self::Raw { data, .. } => data.clone(),
         }
     }
 
@@ -140,30 +143,39 @@ impl ProofData {
     /// Returns `(ProofData, bytes_consumed)`.
     pub fn parse(
         protocol: Protocol,
-        curve:    Curve,
-        data:     &[u8],
-        offset:   usize,
+        curve: Curve,
+        data: &[u8],
+        offset: usize,
     ) -> ZacResult<(Self, usize)> {
         match protocol {
             Protocol::Groth16 => match curve {
+                Curve::Bn128 => {
+                    let g = Groth16ProofBytes::parse(&data[offset..])?;
+                    Ok((Self::Groth16(g), Groth16ProofBytes::SIZE))
+                }
                 Curve::Bls12_381 => {
                     let g = Groth16ProofBytesBls12381::parse(&data[offset..])?;
                     Ok((Self::Groth16Bls12381(g), Groth16ProofBytesBls12381::SIZE))
                 }
-                _ => {
-                    // Default BN254 / BN128 path
-                    let g = Groth16ProofBytes::parse(&data[offset..])?;
-                    Ok((Self::Groth16(g), Groth16ProofBytes::SIZE))
-                }
+                // Bls12_377 / Pasta have no defined Groth16 binary layout yet —
+                // explicit error beats silently parsing them as BN254 and
+                // returning garbage.
+                c => Err(ZacError::PointDeserialize(format!(
+                    "Groth16 proof parsing not implemented for curve {c}"
+                ))),
             },
             Protocol::Halo2 => {
                 let h = Halo2ProofBytes::from_bytes(&data[offset..])?;
                 let consumed = h.to_bytes().len();
                 Ok((Self::Halo2(h), consumed))
             }
-            _ => {
-                Ok((Self::Raw { protocol, data: Vec::new() }, 0))
-            }
+            _ => Ok((
+                Self::Raw {
+                    protocol,
+                    data: Vec::new(),
+                },
+                0,
+            )),
         }
     }
 }
@@ -173,19 +185,19 @@ impl ProofData {
 /// A parsed `.zacproof` file.
 #[derive(Debug, Clone)]
 pub struct ZacProofFile {
-    pub version_major:  u8,
-    pub version_minor:  u8,
-    pub flags:          u16,
+    pub version_major: u8,
+    pub version_minor: u8,
+    pub flags: u16,
     /// SHA-256 of the `.zac` file (excluding its checksum).
-    pub zac_hash:       [u8; 32],
-    pub protocol:       Protocol,
-    pub curve:          Curve,
+    pub zac_hash: [u8; 32],
+    pub protocol: Protocol,
+    pub curve: Curve,
     /// Unix timestamp of proof generation.
-    pub timestamp:      u64,
+    pub timestamp: u64,
     /// Flat list of public signals (one entry per public input).
     /// For Halo2 this is derived from the instance columns.
     pub public_signals: Vec<[u8; 32]>,
-    pub proof:          ProofData,
+    pub proof: ProofData,
 }
 
 impl ZacProofFile {
@@ -198,18 +210,18 @@ impl ZacProofFile {
 
     /// Build a `ZacProofFile` for a Groth16 proof.
     pub fn new_groth16(
-        zac_hash:       [u8; 32],
-        curve:          Curve,
-        timestamp:      u64,
-        proof:          Groth16ProofBytes,
+        zac_hash: [u8; 32],
+        curve: Curve,
+        timestamp: u64,
+        proof: Groth16ProofBytes,
         public_signals: Vec<[u8; 32]>,
     ) -> Self {
         Self {
             version_major: 1,
             version_minor: 0,
-            flags:         0,
+            flags: 0,
             zac_hash,
-            protocol:      Protocol::Groth16,
+            protocol: Protocol::Groth16,
             curve,
             timestamp,
             public_signals,
@@ -219,18 +231,18 @@ impl ZacProofFile {
 
     /// Build a `ZacProofFile` for a Groth16/BLS12-381 proof (384-byte encoding).
     pub fn new_groth16_bls(
-        zac_hash:       [u8; 32],
-        timestamp:      u64,
-        proof:          Groth16ProofBytesBls12381,
+        zac_hash: [u8; 32],
+        timestamp: u64,
+        proof: Groth16ProofBytesBls12381,
         public_signals: Vec<[u8; 32]>,
     ) -> Self {
         Self {
             version_major: 1,
             version_minor: 0,
-            flags:         0,
+            flags: 0,
             zac_hash,
-            protocol:      Protocol::Groth16,
-            curve:         Curve::Bls12_381,
+            protocol: Protocol::Groth16,
+            curve: Curve::Bls12_381,
             timestamp,
             public_signals,
             proof: ProofData::Groth16Bls12381(proof),
@@ -238,19 +250,15 @@ impl ZacProofFile {
     }
 
     /// Build a `ZacProofFile` for a Halo2 proof.
-    pub fn new_halo2(
-        zac_hash:  [u8; 32],
-        timestamp: u64,
-        proof:     Halo2ProofBytes,
-    ) -> Self {
+    pub fn new_halo2(zac_hash: [u8; 32], timestamp: u64, proof: Halo2ProofBytes) -> Self {
         let public_signals = proof.flat_instances();
         Self {
             version_major: 1,
             version_minor: 0,
-            flags:         0,
+            flags: 0,
             zac_hash,
-            protocol:      Protocol::Halo2,
-            curve:         Curve::Bn128,
+            protocol: Protocol::Halo2,
+            curve: Curve::Bn128,
             timestamp,
             public_signals,
             proof: ProofData::Halo2(proof),
@@ -268,28 +276,47 @@ impl ZacProofFile {
             return Err(ZacError::InvalidMagic);
         }
 
-        let version_raw   = u16::from_le_bytes([bytes[4], bytes[5]]);
+        let version_raw = u16::from_le_bytes([bytes[4], bytes[5]]);
         let version_major = (version_raw >> 8) as u8;
         let version_minor = (version_raw & 0xFF) as u8;
 
         if version_major != SUPPORTED_MAJOR {
-            return Err(ZacError::UnsupportedVersion { major: version_major, minor: version_minor });
+            return Err(ZacError::UnsupportedVersion {
+                major: version_major,
+                minor: version_minor,
+            });
         }
 
-        let flags    = u16::from_le_bytes([bytes[6], bytes[7]]);
+        let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
+        // .zacproof header flags are reserved in v1; reject non-zero values
+        // so a future bit cannot quietly change verifier semantics on an old
+        // verifier that didn't know what the bit meant.
+        if flags != 0 {
+            return Err(ZacError::PointDeserialize(format!(
+                ".zacproof reserved flags must be 0, got 0x{flags:04X}"
+            )));
+        }
+
         let protocol = Protocol::from_byte(bytes[40])?;
-        let curve    = Curve::from_byte(bytes[41])?;
+        let curve = Curve::from_byte(bytes[41])?;
 
         let mut zac_hash = [0u8; 32];
         zac_hash.copy_from_slice(&bytes[8..40]);
 
-        let timestamp    = u64::from_le_bytes(bytes[42..50].try_into().unwrap());
+        let timestamp = u64::from_le_bytes(bytes[42..50].try_into().unwrap());
         let public_count = u16::from_le_bytes([bytes[50], bytes[51]]) as usize;
+        if public_count > MAX_PUBLIC_SIGNALS {
+            return Err(ZacError::PointDeserialize(format!(
+                "public_count {public_count} exceeds cap of {MAX_PUBLIC_SIGNALS}"
+            )));
+        }
 
         // CRC32 (last 4 bytes)
         let checksum_offset = bytes.len() - 4;
         let stored_crc = u32::from_le_bytes(
-            bytes[checksum_offset..checksum_offset + 4].try_into().unwrap(),
+            bytes[checksum_offset..checksum_offset + 4]
+                .try_into()
+                .unwrap(),
         );
         if crc32fast::hash(&bytes[..checksum_offset]) != stored_crc {
             return Err(ZacError::CorruptChecksum);
@@ -301,7 +328,9 @@ impl ZacProofFile {
         // Public signals
         let sigs_start = 52 + proof_consumed;
         if bytes.len() < sigs_start + public_count * 32 + 4 {
-            return Err(ZacError::UnexpectedEof { offset: sigs_start + public_count * 32 });
+            return Err(ZacError::UnexpectedEof {
+                offset: sigs_start + public_count * 32,
+            });
         }
 
         let mut public_signals = Vec::with_capacity(public_count);
@@ -334,7 +363,7 @@ impl ZacProofFile {
 
     pub fn to_bytes(&self) -> Vec<u8> {
         let public_count = self.public_signals.len() as u16;
-        let proof_bytes  = self.proof.to_bytes();
+        let proof_bytes = self.proof.to_bytes();
 
         let mut out = Vec::with_capacity(52 + proof_bytes.len() + public_count as usize * 32 + 4);
 
@@ -363,7 +392,13 @@ impl ZacProofFile {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    pub fn version_string(&self)  -> String { format!("{}.{}", self.version_major, self.version_minor) }
-    pub fn zac_hash_hex(&self)    -> String { hex::encode(self.zac_hash) }
-    pub fn public_signal_count(&self) -> u16 { self.public_signals.len() as u16 }
+    pub fn version_string(&self) -> String {
+        format!("{}.{}", self.version_major, self.version_minor)
+    }
+    pub fn zac_hash_hex(&self) -> String {
+        hex::encode(self.zac_hash)
+    }
+    pub fn public_signal_count(&self) -> u16 {
+        self.public_signals.len() as u16
+    }
 }

@@ -4,21 +4,21 @@ use thiserror::Error;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
-    InvalidMagic       = 0x01,
+    InvalidMagic = 0x01,
     UnsupportedVersion = 0x02,
-    CorruptChecksum    = 0x03,
-    HashMismatch       = 0x04,
-    ProtocolMismatch   = 0x05,
-    CurveMismatch      = 0x06,
+    CorruptChecksum = 0x03,
+    HashMismatch = 0x04,
+    ProtocolMismatch = 0x05,
+    CurveMismatch = 0x06,
     InputCountMismatch = 0x07,
-    InvalidProof       = 0x08,
-    MissingSection     = 0x09,
-    DecompressError    = 0x0A,
+    InvalidProof = 0x08,
+    MissingSection = 0x09,
+    DecompressError = 0x0A,
 }
 
 #[derive(Debug, Error)]
 pub enum ZacError {
-    #[error("[0x01] Invalid magic bytes — expected ZAC\\0 or ZAP\\0")]
+    #[error("[0x01] Invalid magic bytes — expected ZAC! or ZAP!")]
     InvalidMagic,
 
     #[error("[0x02] Unsupported version: {major}.{minor}")]
@@ -32,17 +32,19 @@ pub enum ZacError {
 
     #[error("[0x05] Protocol mismatch: proof={proof:?}, circuit={circuit:?}")]
     ProtocolMismatch {
-        proof:   crate::types::Protocol,
+        proof: crate::types::Protocol,
         circuit: crate::types::Protocol,
     },
 
     #[error("[0x06] Curve mismatch: proof={proof:?}, circuit={circuit:?}")]
     CurveMismatch {
-        proof:   crate::types::Curve,
+        proof: crate::types::Curve,
         circuit: crate::types::Curve,
     },
 
-    #[error("[0x07] Public signal count mismatch: proof has {proof}, interface expects {interface}")]
+    #[error(
+        "[0x07] Public signal count mismatch: proof has {proof}, interface expects {interface}"
+    )]
     InputCountMismatch { proof: u16, interface: u16 },
 
     #[error("[0x08] Proof verification failed — invalid proof")]

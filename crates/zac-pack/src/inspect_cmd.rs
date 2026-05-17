@@ -12,20 +12,17 @@ pub struct InspectArgs {
 
 pub fn run(args: InspectArgs) -> Result<()> {
     let path = &args.file;
-    let ext  = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
 
     match ext {
-        "zac"      => inspect_zac(path),
+        "zac" => inspect_zac(path),
         "zacproof" => inspect_zacproof(path),
-        other      => bail!(
-            "unknown extension '.{other}' — expected .zac or .zacproof"
-        ),
+        other => bail!("unknown extension '.{other}' — expected .zac or .zacproof"),
     }
 }
 
 fn inspect_zac(path: &PathBuf) -> Result<()> {
-    let zac = ZacFile::load(path)
-        .with_context(|| format!("loading {}", path.display()))?;
+    let zac = ZacFile::load(path).with_context(|| format!("loading {}", path.display()))?;
 
     let m = &zac.meta;
     let i = &zac.interface;
@@ -46,8 +43,12 @@ fn inspect_zac(path: &PathBuf) -> Result<()> {
     println!("  Compiler  : {} v{}", m.compiler, m.compiler_version);
     println!("  Created   : {}", m.created_at);
     println!("  R1CS hash : {}", m.r1cs_hash);
-    if let Some(ref a) = m.author      { println!("  Author    : {a}"); }
-    if let Some(ref d) = m.description { println!("  Desc      : {d}"); }
+    if let Some(ref a) = m.author {
+        println!("  Author    : {a}");
+    }
+    if let Some(ref d) = m.description {
+        println!("  Desc      : {d}");
+    }
     println!();
     println!("  ── INTERFACE ────────────────────────");
     println!("  Public inputs  ({}):", i.public_inputs.len());
@@ -69,7 +70,7 @@ fn inspect_zac(path: &PathBuf) -> Result<()> {
     println!("  VKEY  : {} bytes", zac.vkey_bytes.len());
     match &zac.wasm_bytes {
         Some(w) => println!("  WASM  : {} bytes", w.len()),
-        None    => println!("  WASM  : (external reference)"),
+        None => println!("  WASM  : (external reference)"),
     }
     if let Some(ref url) = m.wasm_url {
         println!("  WASM URL : {url}");
@@ -79,8 +80,7 @@ fn inspect_zac(path: &PathBuf) -> Result<()> {
 }
 
 fn inspect_zacproof(path: &PathBuf) -> Result<()> {
-    let proof = ZacProofFile::load(path)
-        .with_context(|| format!("loading {}", path.display()))?;
+    let proof = ZacProofFile::load(path).with_context(|| format!("loading {}", path.display()))?;
 
     println!("╔══════════════════════════════════════╗");
     println!("║        .zacproof  file  info         ║");
@@ -119,7 +119,10 @@ fn inspect_zacproof(path: &PathBuf) -> Result<()> {
         }
     }
     println!();
-    println!("  ── PUBLIC SIGNALS ({}) ────────────", proof.public_signals.len());
+    println!(
+        "  ── PUBLIC SIGNALS ({}) ────────────",
+        proof.public_signals.len()
+    );
     for (i, sig) in proof.public_signals.iter().enumerate() {
         println!("  [{}] 0x{}", i, hex::encode(sig));
     }

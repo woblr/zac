@@ -1,0 +1,47 @@
+# cargo-deny configuration for ZAC.
+#
+# Run with: `cargo deny check`
+
+[graph]
+all-features = true
+
+[advisories]
+# A pinned baseline keeps CI deterministic. Update by hand after triaging
+# the new advisories surfaced by `cargo deny check advisories`.
+db-path = "~/.cargo/advisory-db"
+db-urls = ["https://github.com/rustsec/advisory-db"]
+yanked = "deny"
+ignore = []
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-DFS-2016",
+    "Unicode-3.0",
+    "Zlib",
+    "MPL-2.0",
+    "CC0-1.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+# arkworks' 0.4 lineage occasionally pulls a duplicate transitive — allow
+# the workspace to declare exceptions explicitly here as they appear.
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = [
+    # PSE halo2 fork pinned by commit in crates/zac-halo2/Cargo.toml.
+    "https://github.com/privacy-scaling-explorations/halo2",
+]
