@@ -1,16 +1,61 @@
+<div align="center">
+
+<img src="docs/assets/banner.gif" alt="ZAC — Zero-Knowledge Artifact Container" width="100%" />
+
 # ZAC — Zero-Knowledge Artifact Container
 
+**Pack once. Verify anywhere. No Node.**
+
 A portable binary format and Rust toolkit for packaging, distributing, proving, and verifying zero-knowledge circuits — without Node.js.
+
+[![Rust](https://img.shields.io/badge/rust-1.75%2B-orange?style=flat-square&logo=rust)](https://www.rust-lang.org)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![Tests](https://img.shields.io/badge/tests-21%20passing-brightgreen?style=flat-square)](#run-tests)
+[![Protocols](https://img.shields.io/badge/protocols-Groth16%20·%20Halo2%20·%20PLONK%20·%20FFLonk-purple?style=flat-square)](#supported-protocols)
+
+</div>
+
+---
+
+## The Problem
+
+<img src="docs/assets/scene-problem.png" alt="Fragmented ZK artifact files: .r1cs .zkey .wasm vkey.json proof.json" align="right" width="380" />
+
+A typical circom workflow produces five loose files that must travel together, be parsed in the right order, and processed through snarkjs — a Node.js dependency chain in every deployment.
+
+```
+.r1cs   .zkey   .wasm   vkey.json   proof.json
+```
+
+There is no standard bundle format, no integrity check, and no way to verify a proof in pure Rust without a Node.js sidecar.
+
+**ZAC solves this.**
+
+<br clear="right"/>
+
+---
+
+## The Solution
+
+<img src="docs/assets/scene-formats.png" alt=".zac and .zacproof file icons" align="right" width="380" />
+
+ZAC introduces two portable binary formats:
+
+**`.zac`** — the circuit bundle. Contains the verification key, metadata, circuit fingerprint, and optionally the WASM witness generator. Share once, distribute anywhere.
+
+**`.zacproof`** — the proof artifact. A compact binary containing the cryptographic proof, public signals, and a SHA-256 fingerprint binding it to its `.zac`. Cannot be replayed against a different circuit.
 
 ```
 circuit.r1cs + vkey.json + circuit.wasm
               ↓  zac-pack build
           circuit.zac          ← share this once
               ↓  zac-pack prove / pack-proof
-          output.zacproof      ← produce per witness
+          output.zacproof          ← produce per witness
               ↓  zac-pack verify
               ✓
 ```
+
+<br clear="right"/>
 
 ---
 
@@ -76,11 +121,10 @@ Expected output: **21 tests, 0 failures**.
 
 The suite includes:
 
-- 9 unit tests in `zac-core` (binary round-trip, magic, CRC, error paths).
-- 8 forgery-vector regression tests (off-curve / identity / non-canonical
-  Fr / reserved-flag / oversized public_count / curve-byte / magic-byte).
-- 2 Groth16 end-to-end round-trips (BN254 and BLS12-381).
-- 2 Halo2 PSE round-trips (valid + tampered).
+- 9 unit tests in `zac-core` (binary round-trip, magic, CRC, error paths)
+- 8 forgery-vector regression tests (off-curve / identity / non-canonical Fr / reserved-flag / oversized public_count / curve-byte / magic-byte)
+- 2 Groth16 end-to-end round-trips (BN254 and BLS12-381)
+- 2 Halo2 PSE round-trips (valid + tampered)
 
 ---
 
@@ -116,8 +160,7 @@ zac-pack prove \
   --output output.zacproof
 ```
 
-The prover enforces R1CS constraints from the `.zkey` coefficient section, producing
-a cryptographically valid Groth16 proof without Node.js.
+The prover enforces R1CS constraints from the `.zkey` coefficient section, producing a cryptographically valid Groth16 proof without Node.js.
 
 ---
 
@@ -163,10 +206,7 @@ The verifier checks (in order):
 8. Each public signal decodes as canonical Fr (< modulus)
 9. Cryptographic pairing check (arkworks)
 
-The CLI dispatches Groth16 directly. Halo2 verification is exposed only
-through the library API (`zac_halo2::verify::<C>(zac, proof)`), because
-the circuit type must be supplied as a generic parameter — see the
-"Halo2 — Rust devresi" example below.
+The CLI dispatches Groth16 directly. Halo2 verification is exposed only through the library API (`zac_halo2::verify::<C>(zac, proof)`), because the circuit type must be supplied as a generic parameter — see the Halo2 example below.
 
 ---
 
@@ -179,16 +219,16 @@ zac-pack inspect output.zacproof
 
 Sample output:
 ```
-  ── ZAC FILE ──────────────────────────────────
-  Name        : age_proof
-  Protocol    : Groth16
-  Curve       : BN254
-  Version     : 1.0.0
-  Compiler    : circom 2.1.8
-  File hash   : 0x3fa1c8…
-  VKEY size   : 1824 bytes
-  WASM size   : 289 KB (embedded)
-  Pub. inputs : 1
+── ZAC FILE ──────────────────────────────────
+Name        : age_proof
+Protocol    : Groth16
+Curve       : BN254
+Version     : 1.0.0
+Compiler    : circom 2.1.8
+File hash   : 0x3fa1c8…
+VKEY size   : 1824 bytes
+WASM size   : 289 KB (embedded)
+Pub. inputs : 1
 ```
 
 ---
@@ -213,30 +253,28 @@ zac-pack extract age_proof.zac
 
 ## End-to-End Examples
 
-### Groth16 — circom devresi → .zac → .zacproof → verify
+### Groth16 — circom circuit → `.zac` → `.zacproof` → verify
 
-**Adım 1: circom ile devreyi derle**
+**Step 1: Compile circuit**
 
 ```bash
 # multiplier2.circom:  signal input a; signal input b; signal output c; c <== a * b;
 circom multiplier2.circom --r1cs --wasm --sym
 ```
 
-**Adım 2: snarkjs ile trusted setup ve VKey üret**
+**Step 2: Trusted setup and VKey with snarkjs**
 
 ```bash
-# Powers of Tau
 snarkjs powersoftau new bn128 12 pot12_0000.ptau
 snarkjs powersoftau contribute pot12_0000.ptau pot12_0001.ptau --name="Alice"
 snarkjs powersoftau prepare phase2 pot12_0001.ptau pot12_final.ptau
 
-# Groth16 setup
 snarkjs groth16 setup multiplier2.r1cs pot12_final.ptau multiplier2_0000.zkey
 snarkjs zkey contribute multiplier2_0000.zkey multiplier2_final.zkey --name="Bob"
 snarkjs zkey export verificationkey multiplier2_final.zkey verification_key.json
 ```
 
-**Adım 3: .zac dosyası oluştur**
+**Step 3: Create `.zac` bundle**
 
 ```bash
 zac-pack build \
@@ -248,15 +286,13 @@ zac-pack build \
   --output   multiplier2.zac
 ```
 
-**Adım 4: Witness üret ve kanıtla**
+**Step 4: Witness and prove**
 
-Seçenek A — snarkjs ile witness, sonra native Rust prover:
+Option A — snarkjs witness, then native Rust prover:
 ```bash
-# Witness üret (snarkjs)
 echo '{"a":"3","b":"4"}' > input.json
 node multiplier2_js/generate_witness.js multiplier2_js/multiplier2.wasm input.json witness.wtns
 
-# Native Rust ile kanıtla (.zkey + .wtns → .zacproof)
 zac-pack prove \
   --zac    multiplier2.zac          \
   --zkey   multiplier2_final.zkey   \
@@ -264,7 +300,7 @@ zac-pack prove \
   --output output.zacproof
 ```
 
-Seçenek B — snarkjs ile hem witness hem proof, bridge ile paketle:
+Option B — snarkjs proof, bridge to `.zacproof`:
 ```bash
 snarkjs groth16 prove multiplier2_final.zkey witness.wtns proof.json public.json
 zac-pack pack-proof \
@@ -274,7 +310,7 @@ zac-pack pack-proof \
   --output output.zacproof
 ```
 
-**Adım 5: Doğrula**
+**Step 5: Verify**
 
 ```bash
 zac-pack verify --zac multiplier2.zac --proof output.zacproof
@@ -283,9 +319,9 @@ zac-pack verify --zac multiplier2.zac --proof output.zacproof
 
 ---
 
-### Halo2 — Rust devresi → .zac → .zacproof → verify
+### Halo2 — Rust circuit → `.zac` → `.zacproof` → verify
 
-Halo2 için `zac-halo2` crate'ini `Cargo.toml`'a ekle:
+Add to `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -294,7 +330,7 @@ halo2_proofs = { git = "https://github.com/privacy-scaling-explorations/halo2", 
 halo2curves  = "0.6"
 ```
 
-**Adım 1–2: Key generation**
+**Key generation:**
 
 ```rust
 use halo2_proofs::{
@@ -304,15 +340,13 @@ use halo2_proofs::{
 use halo2curves::bn256::Bn256;
 use rand::rngs::OsRng;
 
-// k = 2^k satır kapasitesi (devre büyüklüğüne göre ayarla)
 let params = ParamsKZG::<Bn256>::setup(10, OsRng);
-
-let circuit   = MyCircuit::default(); // without_witnesses() versiyonu
-let vk        = keygen_vk(&params, &circuit)?;
-let pk        = keygen_pk(&params, vk.clone(), &circuit)?;
+let circuit = MyCircuit::default();
+let vk      = keygen_vk(&params, &circuit)?;
+let pk      = keygen_pk(&params, vk.clone(), &circuit)?;
 ```
 
-**Adım 3: .zac dosyası oluştur**
+**Build `.zac`:**
 
 ```rust
 use zac_halo2::ZacHalo2Builder;
@@ -320,52 +354,28 @@ use zac_halo2::ZacHalo2Builder;
 let zac = ZacHalo2Builder::new("my_circuit")
     .params(params.clone())
     .vk(vk.clone())
-    .compress(true)       // zstd ile sıkıştır
+    .compress(true)
     .build()?;
 
 zac.save("my_circuit.zac")?;
 ```
 
-**Adım 4: Kanıtla**
-
-```rust
-use halo2_proofs::{
-    plonk::create_proof,
-    poly::kzg::{commitment::KZGCommitmentScheme, multiopen::ProverSHPLONK},
-    transcript::{Blake2bWrite, Challenge255, TranscriptWriterBuffer},
-};
-use halo2curves::bn256::G1Affine;
-
-let public_out = Fr::from(12u64); // public input
-let instances: &[&[Fr]] = &[&[public_out]];
-
-let mut transcript = Blake2bWrite::<_, G1Affine, Challenge255<_>>::init(vec![]);
-create_proof::<KZGCommitmentScheme<Bn256>, ProverSHPLONK<Bn256>, _, _, _, _>(
-    &params, &pk,
-    &[circuit_with_witness],
-    &[instances],
-    OsRng,
-    &mut transcript,
-)?;
-let proof_bytes = transcript.finalize();
-```
-
-**Adım 5: .zacproof paketle**
+**Prove and pack:**
 
 ```rust
 use zac_halo2::pack_proof;
 use zac_core::ZacFile;
 
-let zac_bytes  = std::fs::read("my_circuit.zac")?;
-let zac        = ZacFile::parse(&zac_bytes)?;
+// After create_proof() with halo2_proofs:
+let zac_bytes = std::fs::read("my_circuit.zac")?;
+let zac       = ZacFile::parse(&zac_bytes)?;
 
-// instance değerlerini 32-byte LE olarak ver
 let out_le: [u8; 32] = public_out.to_bytes();
 let zacproof = pack_proof(&zac, proof_bytes, vec![vec![out_le]])?;
 zacproof.save("output.zacproof")?;
 ```
 
-**Adım 6: Doğrula**
+**Verify:**
 
 ```rust
 use zac_halo2::verify;
@@ -374,7 +384,7 @@ let valid = verify::<MyCircuit>(&zac, &zacproof)?;
 assert!(valid);
 ```
 
-> `verify::<MyCircuit>` — tür parametresi keygen'de kullanılan devre tipiyle eşleşmeli.
+> `verify::<MyCircuit>` — the type parameter must match the circuit type used during keygen.
 
 ---
 
@@ -396,26 +406,6 @@ match verify(&zac, &proof)? {
     true  => println!("✓ proof valid"),
     false => println!("✗ proof invalid"),
 }
-```
-
-### Halo2 — build, prove, verify
-
-```rust
-use zac_halo2::{ZacHalo2Builder, pack_proof, verify};
-
-// After keygen:
-let zac = ZacHalo2Builder::new("my_circuit")
-    .params(params)
-    .vk(vk)
-    .build()?;
-zac.save("my_circuit.zac")?;
-
-// After create_proof():
-let zacproof = pack_proof(&zac_parsed, proof_bytes, instances)?;
-zacproof.save("output.zacproof")?;
-
-// Verify (ConcreteCircuit must match the keygen circuit type):
-let valid = verify::<MyCircuit>(&zac_parsed, &zacproof)?;
 ```
 
 ### Parse a `.zacproof` manually
@@ -441,7 +431,11 @@ match &proof.proof {
 
 ---
 
-## File Format Summary
+## File Format
+
+<div align="center">
+<img src="docs/assets/scene-brand.png" alt="ZAC — Zero-Knowledge Artifact Container" width="600" />
+</div>
 
 | | `.zac` | `.zacproof` |
 |---|---|---|
@@ -501,3 +495,11 @@ zac-pack
 - [ ] KZG params externalization for Halo2 (params_url + params_hash)
 - [ ] WASM-compiled verifier for browser use
 - [ ] Registry / CDN spec for `.zac` distribution
+
+---
+
+<div align="center">
+
+Built with [arkworks](https://arkworks.rs) · [PSE halo2](https://github.com/privacy-scaling-explorations/halo2) · [zstd](https://github.com/facebook/zstd)
+
+</div>

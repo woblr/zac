@@ -29,8 +29,32 @@ Icon?
 *.zkey
 *.wtns
 
+# ── Node / Next.js (website/) ─────────────────────────────────────────────────
+node_modules/
+.next/
+out/
+build/
+next-env.d.ts
+*.tsbuildinfo
+.vercel
+.pnp
+.pnp.*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ── Agent / local tooling ─────────────────────────────────────────────────────
+.claude/
+
+# ── Large, unreferenced documentation images (kept local, not pushed) ─────────
+docs/image/
+# Logo source archive — only the optimized webp in public/ is shipped
+website/brand-assets/
+
 # ── Secrets / environment ─────────────────────────────────────────────────────
 .env
 .env.*
+# …but keep the committed template that documents required vars
+!.env.example
 secrets.json
-credentials.json
+credentials.jsonwebsite/
