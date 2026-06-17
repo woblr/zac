@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.gif" alt="ZAC — Zero-Knowledge Artifact Container" width="100%" />
+<img src="docs/assets/cover.png" alt="ZAC — Universal container format for zero-knowledge proof artifacts" width="100%" />
 
 # ZAC — Zero-Knowledge Artifact Container
 
@@ -8,9 +8,9 @@
 
 A portable binary format and Rust toolkit for packaging, distributing, proving, and verifying zero-knowledge circuits — without Node.js.
 
+[![Website](https://img.shields.io/badge/website-zacprotocol.com-2563EB?style=flat-square&logo=googlechrome&logoColor=white)](https://zacprotocol.com)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange?style=flat-square&logo=rust)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-21%20passing-brightgreen?style=flat-square)](#run-tests)
 [![Protocols](https://img.shields.io/badge/protocols-Groth16%20·%20Halo2%20·%20PLONK%20·%20FFLonk-purple?style=flat-square)](#supported-protocols)
 
 </div>
@@ -499,6 +499,12 @@ zac-pack
 ---
 
 <div align="center">
+
+<img src="docs/assets/banner.gif" alt="ZAC — Zero-Knowledge Artifact Container" width="100%" />
+
+### Build on a standard, not a pile of files.
+
+[**zacprotocol.com**](https://zacprotocol.com) · [Documentation](https://zacprotocol.com) · [GitHub](https://github.com/woblr/zac)
 
 Built with [arkworks](https://arkworks.rs) · [PSE halo2](https://github.com/privacy-scaling-explorations/halo2) · [zstd](https://github.com/facebook/zstd)
 
