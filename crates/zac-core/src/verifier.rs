@@ -1,4 +1,4 @@
-//! Top-level verify dispatcher — routes to the correct `ProofSystem` impl
+//! Top-level verify dispatcher — routes to the verifier
 //! based on the protocol + curve bytes from the `.zacproof` header.
 
 use sha2::{Digest, Sha256};
@@ -76,7 +76,13 @@ fn dispatch_verify(
     proof: &ProofData,
     public_inputs: &[[u8; 32]],
 ) -> ZacResult<bool> {
-    use crate::protocols::groth16::{bls12_381, bn254};
+    use crate::protocols::{
+        fflonk,
+        groth16::{bls12_381, bn254},
+        plonk,
+    };
+    use ark_bls12_381::Bls12_381;
+    use ark_bn254::Bn254;
 
     match (protocol, curve, proof) {
         (Protocol::Groth16, Curve::Bn128, ProofData::Groth16(raw)) => {
@@ -87,14 +93,32 @@ fn dispatch_verify(
             bls12_381::verify_bytes(vkey_bytes, raw, public_inputs)
         }
 
+        (Protocol::Plonk, Curve::Bn128, ProofData::Raw { data, .. }) => {
+            plonk::verify::<Bn254, _, _>(vkey_bytes, raw_payload(data)?, public_inputs)
+        }
+        (Protocol::Plonk, Curve::Bls12_381, ProofData::Raw { data, .. }) => {
+            plonk::verify::<Bls12_381, _, _>(vkey_bytes, raw_payload(data)?, public_inputs)
+        }
+        (Protocol::Fflonk, Curve::Bn128, ProofData::Raw { data, .. }) => {
+            fflonk::verify::<Bn254, _, _>(vkey_bytes, raw_payload(data)?, public_inputs)
+        }
+
         (Protocol::Halo2, _, _) => Err(ZacError::MissingSection {
             section_type: "Halo2 verification requires the zac-halo2 crate".into(),
         }),
 
-        // The top-level `verify` enforces proof_file.protocol == meta.protocol and the
-        // parser binds ProofData variants to the protocol byte, so reaching any other
-        // arm here means an internal invariant was violated — surface it honestly
-        // instead of fabricating a fake mismatch.
-        _ => Err(ZacError::InvalidProof),
+        // The parser ties the ProofData variant to protocol and curve, so what is
+        // left is a combination this library has no verifier for.
+        _ => Err(ZacError::PointDeserialize(format!(
+            "no verifier for {protocol} on {curve}"
+        ))),
+    }
+}
+
+/// Strip the length prefix that `ProofData::Raw` keeps (SPEC §3.3).
+fn raw_payload(data: &[u8]) -> ZacResult<&[u8]> {
+    match data.split_first_chunk::<4>() {
+        Some((len, payload)) if u32::from_le_bytes(*len) as usize == payload.len() => Ok(payload),
+        _ => Err(ZacError::UnexpectedEof { offset: data.len() }),
     }
 }

@@ -92,23 +92,108 @@ fn groth16_native_proof_from_snarkjs_key_verifies() {
     }
 }
 
+fn pack(curve: &str, protocol: &str, zac: &Path, public: &Path, proof: &Path) -> Output {
+    zac_pack(
+        "pack-proof",
+        [
+            ("--zac", zac),
+            (
+                "--proof",
+                &fixture(curve, &format!("{protocol}.proof.json")),
+            ),
+            ("--public", public),
+            ("--output", proof),
+        ],
+    )
+}
+
 #[test]
-fn groth16_snarkjs_proof_verifies() {
+fn snarkjs_proofs_verify() {
     let dir = out_dir("bridge");
-    for curve in CURVES {
-        let zac = build(curve, "groth16", &dir);
-        let proof = dir.join(format!("{curve}.zacproof"));
-        ok(zac_pack(
-            "pack-proof",
-            [
-                ("--zac", zac.as_path()),
-                ("--proof", &fixture(curve, "groth16.proof.json")),
-                ("--public", &fixture(curve, "groth16.public.json")),
-                ("--output", &proof),
-            ],
-        ));
-        ok(verify(&zac, &proof));
+    for (curve, protocol) in [
+        ("bn128", "groth16"),
+        ("bn128", "plonk"),
+        ("bn128", "fflonk"),
+        ("bls12-381", "groth16"),
+        ("bls12-381", "plonk"),
+    ] {
+        let zac = build(curve, protocol, &dir);
+        let proof = dir.join(format!("{curve}-{protocol}.zacproof"));
+        let public = fixture(curve, &format!("{protocol}.public.json"));
+        ok(pack(curve, protocol, &zac, &public, &proof));
+        let out = verify(&zac, &proof);
+        assert!(out.status.success(), "{curve} {protocol}: {}", stderr(&out));
+
+        // Same proof, different claim: circuit has c = 12, d = 147.
+        let wrong = dir.join("wrong.json");
+        fs::write(&wrong, r#"["12","148"]"#).unwrap();
+        ok(pack(curve, protocol, &zac, &wrong, &proof));
+        assert_eq!(
+            verify(&zac, &proof).status.code(),
+            Some(2),
+            "{curve} {protocol} accepted a false statement"
+        );
     }
+}
+
+/// Every group element and scalar of a proof must influence the result.
+#[test]
+fn tampered_plonk_and_fflonk_proofs_are_rejected() {
+    use zac_core::{ProofData, ZacFile, ZacProofFile};
+    let dir = out_dir("tamper");
+    for (protocol, points, scalars) in [("plonk", 9, 6), ("fflonk", 4, 15)] {
+        let zac_path = build("bn128", protocol, &dir);
+        let proof_path = dir.join(format!("{protocol}.zacproof"));
+        let public = fixture("bn128", &format!("{protocol}.public.json"));
+        ok(pack("bn128", protocol, &zac_path, &public, &proof_path));
+        let zac = ZacFile::load(&zac_path).unwrap();
+        let good = ZacProofFile::load(&proof_path).unwrap();
+        zac_core::verify(&zac, &good).unwrap();
+
+        let with_data = |edit: &dyn Fn(&mut Vec<u8>)| {
+            let mut bad = good.clone();
+            let ProofData::Raw { data, .. } = &mut bad.proof else {
+                panic!("expected a raw proof");
+            };
+            assert_eq!(data.len(), 4 + points * 64 + scalars * 32);
+            edit(data);
+            zac_core::verify(&zac, &bad)
+        };
+        for i in 0..points {
+            // Replace the point with the G1 generator (1, 2).
+            let at = 4 + i * 64;
+            let result = with_data(&|d| {
+                d[at..at + 64].fill(0);
+                d[at + 31] = 1;
+                d[at + 63] = 2;
+            });
+            assert!(result.is_err(), "{protocol}: point {i} is not checked");
+        }
+        for i in 0..scalars {
+            let at = 4 + points * 64 + i * 32;
+            let result = with_data(&|d| d[at] ^= 1);
+            assert!(result.is_err(), "{protocol}: scalar {i} is not checked");
+        }
+        assert!(with_data(&|d| d.truncate(d.len() - 1)).is_err());
+        assert!(with_data(&|d| d.push(0)).is_err());
+    }
+}
+
+#[test]
+fn pack_proof_rejects_a_proof_for_another_protocol_or_curve() {
+    let dir = out_dir("mismatch");
+    let zac = build("bn128", "groth16", &dir);
+    let public = fixture("bn128", "groth16.public.json");
+    let proof = dir.join("out.zacproof");
+    let out = pack("bn128", "plonk", &zac, &public, &proof);
+    assert!(
+        stderr(&out).contains("protocol mismatch"),
+        "{}",
+        stderr(&out)
+    );
+    let out = pack("bls12-381", "groth16", &zac, &public, &proof);
+    assert!(stderr(&out).contains("curve mismatch"), "{}", stderr(&out));
+    assert!(!proof.exists());
 }
 
 #[test]
