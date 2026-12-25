@@ -28,6 +28,8 @@ Icon?
 *.ptau
 *.zkey
 *.wtns
+# …but keep the small snarkjs test fixtures
+!/fixtures/**
 
 # ── Node / Next.js (website/) ─────────────────────────────────────────────────
 node_modules/

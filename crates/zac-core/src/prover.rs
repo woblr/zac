@@ -1,4 +1,4 @@
-//! Top-level prove dispatcher — routes to the correct `ProofSystem` impl.
+//! Top-level prove dispatcher — routes to the prover for the `.zac`'s curve.
 
 use std::{
     fs,
@@ -8,10 +8,12 @@ use std::{
 
 use crate::{
     error::{ZacError, ZacResult},
-    protocols::groth16::zkey::{
-        Groth16Header, R1csCoeffs, WtnsFile, ZkeyFile, SECTION_COEFFS, SECTION_G16_HEADER,
+    protocols::groth16::{
+        prover::prove,
+        zkey::{WtnsFile, ZkeyFile},
     },
     types::{Curve, Protocol},
+    verifier::verify,
     zac_file::ZacFile,
     zac_proof::{Groth16ProofBytes, Groth16ProofBytesBls12381, ZacProofFile},
 };
@@ -27,63 +29,54 @@ pub fn prove_from_zkey(
 ) -> ZacResult<ZacProofFile> {
     let protocol = zac.meta.protocol()?;
     let curve = zac.meta.curve()?;
+    match protocol {
+        Protocol::Groth16 => {}
+        Protocol::Halo2 => {
+            return Err(ZacError::MissingSection {
+                section_type: "Halo2 proving requires the zac-halo2 crate".into(),
+            })
+        }
+        p => return Err(ZacError::UnknownProtocol(p.to_byte())),
+    }
 
     let zkey_bytes = fs::read(zkey_path)?;
     let wtns_bytes = fs::read(wtns_path)?;
-
     let zkey = ZkeyFile::parse(&zkey_bytes)?;
     let wtns = WtnsFile::parse(&wtns_bytes)?;
-
-    // Parse header to get n_public and n8r
-    let hdr = Groth16Header::parse(zkey.get(SECTION_G16_HEADER)?)?;
-    let n_public = hdr.n_public as usize;
-
-    // Parse R1CS coefficients (Section 4) — critical for correct proof generation
-    let r1cs = R1csCoeffs::parse(zkey.get(SECTION_COEFFS)?, hdr.n8r).ok();
 
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
 
-    // Public signals: witness[1..=n_public] (index 0 is constant "1")
-    let public_signals: Vec<[u8; 32]> = wtns
-        .witness
-        .iter()
-        .skip(1)
-        .take(n_public)
-        .copied()
-        .collect();
-
-    match (protocol, curve) {
-        (Protocol::Groth16, Curve::Bn128) => {
-            use crate::protocols::groth16::bn254::{build_proving_key, proof_to_bytes, prove};
-            let pk = build_proving_key(&zkey)?;
-            let proof = prove(&pk, &wtns, n_public, r1cs)?;
-            let bytes: Groth16ProofBytes = proof_to_bytes(&proof)?;
-            Ok(ZacProofFile::new_groth16(
+    let file = match curve {
+        Curve::Bn128 => {
+            let p = prove::<ark_bn254::Bn254, _, _>(&zkey, &wtns, &zac.vkey_bytes)?;
+            ZacProofFile::new_groth16(
                 zac.file_hash,
                 curve,
                 timestamp,
-                bytes,
-                public_signals,
-            ))
+                Groth16ProofBytes::parse(&p.proof)?,
+                p.public_signals,
+            )
         }
-        (Protocol::Groth16, Curve::Bls12_381) => {
-            use crate::protocols::groth16::bls12_381::{build_proving_key, proof_to_bytes, prove};
-            let pk = build_proving_key(&zkey)?;
-            let proof = prove(&pk, &wtns, n_public, r1cs)?;
-            let bytes: Groth16ProofBytesBls12381 = proof_to_bytes(&proof)?;
-            Ok(ZacProofFile::new_groth16_bls(
+        Curve::Bls12_381 => {
+            let p = prove::<ark_bls12_381::Bls12_381, _, _>(&zkey, &wtns, &zac.vkey_bytes)?;
+            ZacProofFile::new_groth16_bls(
                 zac.file_hash,
                 timestamp,
-                bytes,
-                public_signals,
-            ))
+                Groth16ProofBytesBls12381::parse(&p.proof)?,
+                p.public_signals,
+            )
         }
-        (Protocol::Halo2, _) => Err(ZacError::MissingSection {
-            section_type: "Halo2 proving requires the zac-halo2 crate".into(),
-        }),
-        (p, _) => Err(ZacError::UnknownProtocol(p.to_byte())),
+        c => return Err(ZacError::UnknownCurve(c.to_byte())),
+    };
+
+    // The arithmetic above does not notice a witness that breaks a constraint;
+    // it just yields a proof nobody accepts. Report that here, not downstream.
+    match verify(zac, &file) {
+        Ok(()) => Ok(file),
+        Err(ZacError::InvalidProof) => Err(ZacError::UnsatisfiedWitness),
+        Err(e) => Err(e),
     }
 }

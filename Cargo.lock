@@ -1155,7 +1155,6 @@ dependencies = [
  "ark-relations",
  "ark-serialize",
  "ark-snark",
- "ark-std",
  "byteorder",
  "crc32fast",
  "hex",
