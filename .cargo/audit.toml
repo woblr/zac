@@ -1,0 +1,6 @@
+[advisories]
+ignore = [
+    # tracing-subscriber 0.2 comes from ark-relations 0.4. ZAC never installs a
+    # subscriber, so no log output is produced. Keep in sync with deny.toml.
+    "RUSTSEC-2025-0055",
+]
