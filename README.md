@@ -371,7 +371,7 @@ let pk      = keygen_pk(&params, vk.clone(), &circuit)?;
 use zac_halo2::ZacHalo2Builder;
 
 let zac = ZacHalo2Builder::new("my_circuit")
-    .params(params.clone())
+    .params(&params) // stores the 324 bytes a verifier needs, not the whole setup
     .vk(vk.clone())
     .interface(interface) // one public_inputs entry per public instance value
     .compress(true)
@@ -483,11 +483,9 @@ Compare `zacHash` with the circuit you expect. A valid proof only says something
 | Contains | VKey · Metadata · WASM (opt.) | Proof · Public signals · Circuit fingerprint |
 | Groth16/BN254 size | 1–5 MB | 312 bytes |
 | Groth16/BLS12-381 size | 1–7 MB | 456 bytes |
-| Halo2/BN254 size | 2–50 MB* | 2–20 KB |
+| Halo2/BN254 size | 1 KB–1 MB | 2–20 KB |
 | Integrity | CRC32 + SHA-256 file hash | CRC32 + SHA-256 zac_hash |
 | Compression | zstd (optional) | — |
-
-*Halo2 embeds KZG SRS — use external params for large circuits.*
 
 Full binary layout: [SPEC.md](SPEC.md)
 
@@ -535,7 +533,7 @@ zac-pack
 - [x] PLONK native verifier
 - [x] FFLonk native verifier
 - [x] `zac-pack export` — extract public signals to JSON
-- [ ] KZG params externalization for Halo2 (params_url + params_hash)
+- [x] Compact Halo2 files — store only the KZG values a verifier needs
 - [x] WASM-compiled verifier for browser use
 - [ ] Registry / CDN spec for `.zac` distribution
 

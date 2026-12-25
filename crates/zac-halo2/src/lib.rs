@@ -8,8 +8,8 @@
 //!
 //! // After keygen:
 //! let zac = ZacHalo2Builder::new("my_circuit")
-//!     .params(&params)          // serialized KZG params
-//!     .vk(&vk)                  // VerifyingKey
+//!     .params(&params)          // KZG setup; only its verifier part is stored
+//!     .vk(vk)                   // VerifyingKey
 //!     .interface(interface_json) // optional — from interface.json
 //!     .build()?;
 //! zac.save("my_circuit.zac")?;
@@ -34,14 +34,15 @@
 #![forbid(unsafe_code)]
 
 use std::{
+    borrow::Borrow,
     io::BufReader,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use halo2_proofs::{
-    plonk::{verify_proof, Circuit, VerifyingKey},
+    plonk::{verify_proof, Circuit, ConstraintSystem, VerifyingKey},
     poly::{
-        commitment::Params,
+        commitment::{Params, ParamsProver},
         kzg::{
             commitment::{KZGCommitmentScheme, ParamsKZG},
             multiopen::VerifierSHPLONK,
@@ -51,8 +52,12 @@ use halo2_proofs::{
     transcript::{Blake2bRead, Challenge255, TranscriptReadBuffer},
     SerdeFormat,
 };
-use halo2curves::bn256::{Bn256, Fr, G1Affine};
-use halo2curves::ff::PrimeField;
+use halo2curves::{
+    bn256::{Bn256, Fr, G1Affine, G2Affine, G2},
+    ff::PrimeField,
+    group::{cofactor::CofactorGroup, prime::PrimeCurveAffine},
+    serde::SerdeObject,
+};
 use sha2::{Digest, Sha256};
 
 use zac_core::{
@@ -65,26 +70,82 @@ use zac_core::{
 // ── VKEY section binary layout ────────────────────────────────────────────────
 //
 // 4 bytes  : params_len  (u32_le)
-// N bytes  : KZG params (serialized ParamsKZG)
+// N bytes  : KZG verifier params, or a full ParamsKZG in early files
 // 4 bytes  : vk_len      (u32_le)
 // M bytes  : VerifyingKey bytes
+//
+// A SHPLONK verifier reads four values from the KZG setup, so only those are
+// stored. The full setup holds 2^(k+1) points and is only needed for proving.
+//
+// KZG verifier params, uncompressed points in halo2 RawBytes form:
+//   k (u32_le) ‖ g[0] (64) ‖ g2 (128) ‖ s_g2 (128)
 
-fn encode_vkey_section(
-    params: &ParamsKZG<Bn256>,
-    vk: &VerifyingKey<G1Affine>,
-) -> ZacResult<Vec<u8>> {
-    let mut params_buf = Vec::new();
-    params
-        .write(&mut params_buf)
-        .map_err(|e| ZacError::PointDeserialize(format!("Halo2 params serialize: {e}")))?;
+const G1_SIZE: usize = 64;
+const G2_SIZE: usize = 128;
 
+/// Size of the KZG verifier params. A full ParamsKZG is never this small: with
+/// k = 0 it already takes 388 bytes.
+pub const VERIFIER_PARAMS_SIZE: usize = 4 + G1_SIZE + 2 * G2_SIZE;
+
+fn encode_verifier_params(params: &ParamsKZG<Bn256>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(VERIFIER_PARAMS_SIZE);
+    out.extend_from_slice(&params.k().to_le_bytes());
+    out.extend(params.get_g()[0].to_raw_bytes());
+    out.extend(params.g2().to_raw_bytes());
+    out.extend(params.s_g2().to_raw_bytes());
+    out
+}
+
+/// Decode KZG params that are good for verification only.
+///
+/// Accepts the verifier params and the full ParamsKZG that early files hold. The result
+/// has `g = [g[0]]` and no Lagrange basis, so it must not leave this crate:
+/// committing with it would panic.
+fn decode_verifier_params(data: &[u8]) -> ZacResult<ParamsKZG<Bn256>> {
+    let bad = |what: String| ZacError::PointDeserialize(format!("params: {what}"));
+    let (k, points) = data
+        .split_first_chunk::<4>()
+        .ok_or(ZacError::UnexpectedEof { offset: data.len() })?;
+    let k = u32::from_le_bytes(*k);
+    if k > Fr::S {
+        return Err(bad(format!("k={k} is larger than {}", Fr::S)));
+    }
+    let full_size = 4 + (2usize << k) * G1_SIZE + 2 * G2_SIZE;
+    if data.len() != VERIFIER_PARAMS_SIZE && data.len() != full_size {
+        return Err(bad(format!("k={k} does not match {} bytes", data.len())));
+    }
+    let g = &points[..G1_SIZE];
+    let g2s = &points[points.len() - 2 * G2_SIZE..];
+
+    // `ParamsKZG` has no public constructor. Read a one-point setup (k = 0, where
+    // g and g_lagrange are both [g[0]]), then give it the real circuit size.
+    let one_point = [&0u32.to_le_bytes()[..], g, g, g2s].concat();
+    let one_point =
+        ParamsKZG::<Bn256>::read(&mut one_point.as_slice()).map_err(|e| bad(e.to_string()))?;
+    let (g, g2, s_g2) = (one_point.get_g()[0], one_point.g2(), one_point.s_g2());
+
+    // `read` checks that points are on the curve. G1 has prime order, G2 does not.
+    let good_g2 =
+        |p: G2Affine| !bool::from(p.is_identity()) && bool::from(G2::from(p).is_torsion_free());
+    if bool::from(g.is_identity()) || !good_g2(g2) || !good_g2(s_g2) {
+        return Err(bad("identity or low-order point".into()));
+    }
+    Ok(one_point.from_parts(k, vec![g], Some(vec![]), g2, s_g2))
+}
+
+fn encode_vkey_section(params: &[u8], vk: &VerifyingKey<G1Affine>) -> ZacResult<Vec<u8>> {
     let mut vk_buf = Vec::new();
     vk.write(&mut vk_buf, SerdeFormat::RawBytes)
         .map_err(|e| ZacError::PointDeserialize(format!("Halo2 vk serialize: {e}")))?;
+    if params[..4] != u32::from(vk_buf[1]).to_le_bytes() {
+        return Err(ZacError::PointDeserialize(
+            "vk: circuit size does not match the KZG params".into(),
+        ));
+    }
 
-    let mut out = Vec::with_capacity(8 + params_buf.len() + vk_buf.len());
-    out.extend_from_slice(&(params_buf.len() as u32).to_le_bytes());
-    out.extend_from_slice(&params_buf);
+    let mut out = Vec::with_capacity(8 + params.len() + vk_buf.len());
+    out.extend_from_slice(&(params.len() as u32).to_le_bytes());
+    out.extend_from_slice(params);
     out.extend_from_slice(&(vk_buf.len() as u32).to_le_bytes());
     out.extend_from_slice(&vk_buf);
     Ok(out)
@@ -110,33 +171,8 @@ fn decode_vkey_section<ConcreteCircuit: Circuit<Fr>>(
         )));
     }
 
-    // `ParamsKZG::read` computes `1 << k` from the file without a bound, and
-    // `VerifyingKey::read` allocates 2^k flags per selector. Pin both k values
-    // to the number of bytes actually present before calling them.
-    // Params: k (u32_le) ‖ g[2^k] ‖ g_lagrange[2^k] ‖ g2 ‖ s_g2, uncompressed.
-    let k = params_bytes
-        .first_chunk::<4>()
-        .map(|b| u32::from_le_bytes(*b))
-        .ok_or(ZacError::UnexpectedEof { offset: 4 })?;
-    let expected = 1usize
-        .checked_shl(k)
-        .and_then(|n| n.checked_mul(2 * 64))
-        .and_then(|n| n.checked_add(4 + 2 * 128));
-    if k > <Fr as PrimeField>::S || expected != Some(params_bytes.len()) {
-        return Err(ZacError::PointDeserialize(format!(
-            "params: k={k} does not match {} bytes",
-            params_bytes.len()
-        )));
-    }
-    // VK: version (u8) ‖ k (u8) ‖ …
-    if vk_bytes.get(1).map(|b| u32::from(*b)) != Some(k) {
-        return Err(ZacError::PointDeserialize(
-            "vk: circuit size does not match the KZG params".into(),
-        ));
-    }
-
-    let params = ParamsKZG::<Bn256>::read(&mut BufReader::new(params_bytes))
-        .map_err(|e| ZacError::PointDeserialize(format!("params: {e}")))?;
+    let params = decode_verifier_params(params_bytes)?;
+    check_vk_size::<ConcreteCircuit>(vk_bytes, params.k())?;
     let vk = VerifyingKey::<G1Affine>::read::<_, ConcreteCircuit>(
         &mut BufReader::new(vk_bytes),
         SerdeFormat::RawBytes,
@@ -146,12 +182,41 @@ fn decode_vkey_section<ConcreteCircuit: Circuit<Fr>>(
     Ok((params, vk))
 }
 
+/// Reject a VK whose `k` would make `VerifyingKey::read` panic or allocate far
+/// more than the file holds.
+fn check_vk_size<ConcreteCircuit: Circuit<Fr>>(vk_bytes: &[u8], k: u32) -> ZacResult<()> {
+    let bad = |what: &str| Err(ZacError::PointDeserialize(format!("vk: {what}")));
+    // version (u8) ‖ k (u8) ‖ compress_selectors (u8) ‖ …
+    let Some(&[_, vk_k, compress_selectors]) = vk_bytes.first_chunk::<3>() else {
+        return bad("truncated");
+    };
+    if u32::from(vk_k) != k {
+        return bad("circuit size does not match the KZG params");
+    }
+
+    let mut cs = ConstraintSystem::default();
+    ConcreteCircuit::configure(&mut cs);
+
+    // halo2 asserts that the extended domain, n * (degree - 1) rounded up to a
+    // power of two, fits the 2-adicity of Fr.
+    let extension = (cs.degree() as u64 - 1).next_power_of_two().ilog2();
+    if k + extension > Fr::S {
+        return bad("circuit size is too large for its degree");
+    }
+    // It then allocates 2^k flags per selector, which are stored 8 to a byte.
+    let selector_bytes = cs.num_selectors().saturating_mul((1usize << k).div_ceil(8));
+    if compress_selectors != 0 && selector_bytes > vk_bytes.len() {
+        return bad("truncated selectors");
+    }
+    Ok(())
+}
+
 // ── Builder ───────────────────────────────────────────────────────────────────
 
 /// Build a `.zac` file from Halo2 keygen artifacts.
 pub struct ZacHalo2Builder {
     name: String,
-    params: Option<ParamsKZG<Bn256>>,
+    params: Option<Vec<u8>>,
     vk: Option<VerifyingKey<G1Affine>>,
     interface: Option<InterfaceSection>,
     compress: bool,
@@ -168,8 +233,10 @@ impl ZacHalo2Builder {
         }
     }
 
-    pub fn params(mut self, p: ParamsKZG<Bn256>) -> Self {
-        self.params = Some(p);
+    /// The KZG setup used for keygen, by value or by reference. Only the
+    /// [`VERIFIER_PARAMS_SIZE`] bytes a verifier needs go into the `.zac`.
+    pub fn params(mut self, p: impl Borrow<ParamsKZG<Bn256>>) -> Self {
+        self.params = Some(encode_verifier_params(p.borrow()));
         self
     }
 
@@ -411,6 +478,7 @@ mod tests {
         poly::{kzg::multiopen::ProverSHPLONK, Rotation},
         transcript::{Blake2bWrite, Challenge255, TranscriptWriterBuffer},
     };
+    use halo2curves::{bn256::Fq2, ff::Field, CurveAffine};
     use rand::rngs::OsRng;
 
     // ── MulCircuit ────────────────────────────────────────────────────────────
@@ -497,13 +565,6 @@ mod tests {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    /// Serialize ParamsKZG to bytes then deserialize — gives an independent copy.
-    fn clone_params(p: &ParamsKZG<Bn256>) -> ParamsKZG<Bn256> {
-        let mut buf = Vec::new();
-        p.write(&mut buf).unwrap();
-        ParamsKZG::<Bn256>::read(&mut std::io::BufReader::new(buf.as_slice())).unwrap()
-    }
-
     /// Serialize VerifyingKey to bytes then deserialize — gives an independent copy.
     fn clone_vk(vk: &VerifyingKey<G1Affine>) -> VerifyingKey<G1Affine> {
         let mut buf = Vec::new();
@@ -553,7 +614,7 @@ mod tests {
 
         // ── Build .zac ────────────────────────────────────────────────────────
         let zac = ZacHalo2Builder::new("mul_circuit")
-            .params(clone_params(&params))
+            .params(&params)
             .vk(clone_vk(&vk))
             .interface(one_pub_interface())
             .compress(false) // skip compression in tests for speed
@@ -611,7 +672,7 @@ mod tests {
         let pk = keygen_pk(&params, clone_vk(&vk), &circuit).expect("keygen_pk");
 
         let zac_bytes = ZacHalo2Builder::new("mul")
-            .params(clone_params(&params))
+            .params(&params)
             .vk(clone_vk(&vk))
             .interface(one_pub_interface())
             .compress(false)
@@ -649,6 +710,13 @@ mod tests {
 
     /// A valid (.zac, .zacproof) pair proving 3 * 4 = 12.
     fn proven_mul() -> (ZacFile, ZacProofFile) {
+        proven_mul_with(|_, _| {})
+    }
+
+    /// Like [`proven_mul`], with a change to the `.zac` before it is serialized.
+    fn proven_mul_with(
+        edit: impl FnOnce(&mut ZacFile, &ParamsKZG<Bn256>),
+    ) -> (ZacFile, ZacProofFile) {
         let circuit = MulCircuit {
             a: Value::known(Fr::from(3u64)),
             b: Value::known(Fr::from(4u64)),
@@ -657,15 +725,14 @@ mod tests {
         let params = ParamsKZG::<Bn256>::setup(4, OsRng);
         let vk = keygen_vk(&params, &circuit).unwrap();
         let pk = keygen_pk(&params, clone_vk(&vk), &circuit).unwrap();
-        let bytes = ZacHalo2Builder::new("mul")
-            .params(clone_params(&params))
+        let mut zac = ZacHalo2Builder::new("mul")
+            .params(&params)
             .vk(vk)
             .interface(one_pub_interface())
             .build()
-            .unwrap()
-            .to_bytes()
             .unwrap();
-        let zac = ZacFile::parse(&bytes).unwrap();
+        edit(&mut zac, &params);
+        let zac = ZacFile::parse(&zac.to_bytes().unwrap()).unwrap();
         let mut transcript = Blake2bWrite::<_, G1Affine, Challenge255<_>>::init(vec![]);
         create_proof::<KZGCommitmentScheme<Bn256>, ProverSHPLONK<Bn256>, _, _, _, _>(
             &params,
@@ -717,9 +784,108 @@ mod tests {
         let mut bad = good.clone();
         bad[4 + params_len..8 + params_len].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(decode_vkey_section::<MulCircuit>(&bad).is_err());
-        // vk k = 28 would reserve 2^28 flags per selector.
+        // Params and vk that agree on k: 27 would reserve 2^27 flags per selector,
+        // 28 would trip an assertion on the extended domain inside halo2.
+        for k in [27u8, 28] {
+            let mut bad = good.clone();
+            bad[4] = k;
+            assert!(decode_vkey_section::<MulCircuit>(&bad).is_err());
+            bad[8 + params_len + 1] = k;
+            assert!(decode_vkey_section::<MulCircuit>(&bad).is_err());
+            // Same without compressed selectors, which skips the flag check.
+            bad[8 + params_len + 2] = 0;
+            let _ = decode_vkey_section::<MulCircuit>(&bad);
+        }
+    }
+
+    // ── Tests: KZG verifier params ────────────────────────────────────────────
+
+    #[test]
+    fn stored_params_do_not_grow_with_the_circuit() {
+        for k in [4, 9] {
+            let params = ParamsKZG::<Bn256>::setup(k, OsRng);
+            let vk = keygen_vk(&params, &MulCircuit::default()).unwrap();
+            let vk_size = vk.to_bytes(SerdeFormat::RawBytes).len();
+            let zac = ZacHalo2Builder::new("mul").params(&params).vk(vk).build();
+            assert_eq!(
+                zac.unwrap().vkey_bytes.len(),
+                8 + VERIFIER_PARAMS_SIZE + vk_size
+            );
+        }
+    }
+
+    #[test]
+    fn full_params_of_early_files_still_verify() {
+        let params = ParamsKZG::<Bn256>::setup(4, OsRng);
+        let mut full = Vec::new();
+        params.write(&mut full).unwrap();
+
+        let decoded = decode_verifier_params(&full).unwrap();
+        let compact = decode_verifier_params(&encode_verifier_params(&params)).unwrap();
+        for p in [decoded, compact] {
+            assert_eq!(p.k(), params.k());
+            assert_eq!(p.get_g()[0], params.get_g()[0]);
+            assert_eq!((p.g2(), p.s_g2()), (params.g2(), params.s_g2()));
+        }
+
+        // And through the whole pipeline.
+        let (zac, proof) = proven_mul_with(|zac, params| {
+            let (_, vk) = split_prefixed(&zac.vkey_bytes).unwrap();
+            let mut full = Vec::new();
+            params.write(&mut full).unwrap();
+            let section = [&(full.len() as u32).to_le_bytes()[..], &full, vk].concat();
+            zac.meta.vk_fingerprint = Some(format!("0x{}", hex::encode(Sha256::digest(&section))));
+            zac.vkey_bytes = section;
+        });
+        assert!(zac.vkey_bytes.len() > 2048);
+        verify::<MulCircuit>(&zac, &proof).expect("early layout verifies");
+    }
+
+    #[test]
+    fn params_from_another_setup_are_rejected() {
+        let (zac, proof) = proven_mul_with(|zac, _| {
+            let other = encode_verifier_params(&ParamsKZG::<Bn256>::setup(4, OsRng));
+            zac.vkey_bytes[4..4 + VERIFIER_PARAMS_SIZE].copy_from_slice(&other);
+            zac.meta.vk_fingerprint = None;
+        });
+        assert!(matches!(
+            verify::<MulCircuit>(&zac, &proof),
+            Err(ZacError::InvalidProof)
+        ));
+    }
+
+    #[test]
+    fn builder_rejects_params_of_another_size() {
+        let params = ParamsKZG::<Bn256>::setup(4, OsRng);
+        let vk = keygen_vk(&params, &MulCircuit::default()).unwrap();
+        let other = ParamsKZG::<Bn256>::setup(5, OsRng);
+        let built = ZacHalo2Builder::new("mul").params(&other).vk(vk).build();
+        assert!(built.is_err());
+    }
+
+    #[test]
+    fn degenerate_verifier_params_are_rejected() {
+        let good = encode_verifier_params(&ParamsKZG::<Bn256>::setup(4, OsRng));
+        decode_verifier_params(&good).unwrap();
+        // The all-zero encoding is the identity; an identity s_g2 or g2 makes
+        // one side of the pairing check vanish.
+        for range in [4..68, 68..196, 196..324] {
+            let mut bad = good.clone();
+            bad[range].fill(0);
+            assert!(decode_verifier_params(&bad).is_err());
+        }
+        // On the twist, but outside the order-r subgroup.
+        let low_order = (1u64..)
+            .find_map(|x| {
+                let x = Fq2::from(x);
+                let y = (x.square() * x + G2Affine::b()).sqrt();
+                let y = Option::<Fq2>::from(y)?;
+                Option::<G2Affine>::from(G2Affine::from_xy(x, y))
+            })
+            .unwrap();
+        assert!(!bool::from(G2::from(low_order).is_torsion_free()));
         let mut bad = good;
-        bad[8 + params_len + 1] = 28;
-        assert!(decode_vkey_section::<MulCircuit>(&bad).is_err());
+        bad[196..].copy_from_slice(&low_order.to_raw_bytes());
+        assert!(decode_verifier_params(&bad).is_err());
     }
 }
