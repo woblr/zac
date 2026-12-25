@@ -198,11 +198,24 @@ ic[]       : G1[ic_len]       (96 bytes each)
 #### Halo2 / BN254 (KZG/SHPLONK)
 
 ```
-params_len : u32_le
-params[]   : ParamsKZG<Bn256>  (halo2_proofs serialization)
+params_len : u32_le            (324)
+k          : u32_le            (circuit size is 2^k; at most 28)
+g          : G1                (g[0] of the KZG setup)
+g2         : G2                (g2 of the KZG setup)
+s_g2       : G2                (g2 multiplied by the setup's secret)
 vk_len     : u32_le
 vk[]       : VerifyingKey<G1Affine>  (halo2_proofs RawBytes format)
 ```
+
+`g`, `g2` and `s_g2` use the halo2_proofs RawBytes encoding: uncompressed
+coordinates in little-endian Montgomery form. They are everything a SHPLONK
+verifier reads from the KZG setup, so the size does not depend on `k`. The full
+setup is needed for proving only and is not part of a `.zac`.
+
+Files written by early versions hold a complete `ParamsKZG<Bn256>` instead, with
+`params_len = 260 + 128 * 2^k`. A reader **SHOULD** accept that form, using its
+`k`, `g[0]`, `g2` and `s_g2`; a producer **MUST NOT** write it. A reader **MUST**
+reject any other `params_len`, and a VKEY whose `k` differs from the `k` in `vk`.
 
 #### PLONK (BN254 and BLS12-381)
 
@@ -419,14 +432,13 @@ these on untrusted input.
 |----------------|-------------|---------------|--------------|
 | Groth16        | BN254       | 1–5 MB        | 312–600 B    |
 | Groth16        | BLS12-381   | 1–7 MB        | 456–900 B    |
-| Halo2 (KZG)    | BN254       | 2–50 MB *     | 2–20 KB      |
+| Halo2 (KZG)    | BN254       | 1 KB–1 MB *   | 2–20 KB      |
 | PLONK          | BN254       | 1–5 MB        | 828 B + signals |
 | PLONK          | BLS12-381   | 1–5 MB        | 1116 B + signals |
 | FFLonk         | BN254       | 1–5 MB        | 796 B + signals |
 
-\* Halo2 `.zac` files embed KZG SRS parameters; for large circuits (k ≥ 20)
-these can exceed 1 GB. Use `META.wasm_url` (and a planned `params_url`) to
-reference externally hosted parameters.
+\* Before compression, a Halo2 VKEY takes 64 bytes per fixed or permutation
+column, plus `2^k / 8` bytes per selector if the key uses selector compression.
 
 ---
 
