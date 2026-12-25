@@ -420,8 +420,8 @@ these on untrusted input.
 | Groth16        | BN254       | 1–5 MB        | 312–600 B    |
 | Groth16        | BLS12-381   | 1–7 MB        | 456–900 B    |
 | Halo2 (KZG)    | BN254       | 2–50 MB *     | 2–20 KB      |
-| PLONK          | BN254       | 1–5 MB        | 824 B + signals |
-| PLONK          | BLS12-381   | 1–5 MB        | 1112 B + signals |
+| PLONK          | BN254       | 1–5 MB        | 828 B + signals |
+| PLONK          | BLS12-381   | 1–5 MB        | 1116 B + signals |
 | FFLonk         | BN254       | 1–5 MB        | 796 B + signals |
 
 \* Halo2 `.zac` files embed KZG SRS parameters; for large circuits (k ≥ 20)
