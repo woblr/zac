@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::Args;
 use zac_core::{verify, ZacFile, ZacProofFile};
 
@@ -13,12 +13,27 @@ pub struct VerifyArgs {
     /// Path to the .zacproof file
     #[arg(long)]
     proof: PathBuf,
+
+    /// Fail unless the .zac has this hash (as printed by `build` and `inspect`)
+    #[arg(long, value_name = "0xHASH")]
+    zac_hash: Option<String>,
 }
 
 pub fn run(args: VerifyArgs) -> Result<()> {
     println!("  loading  {}", args.zac.display());
     let zac =
         ZacFile::load(&args.zac).with_context(|| format!("loading {}", args.zac.display()))?;
+
+    if let Some(expected) = &args.zac_hash {
+        let digits = expected.strip_prefix("0x").unwrap_or(expected);
+        let actual = hex::encode(zac.file_hash);
+        if !digits.eq_ignore_ascii_case(&actual) {
+            bail!(
+                "{} is not the expected circuit: its hash is 0x{actual}",
+                args.zac.display()
+            );
+        }
+    }
 
     println!("  loading  {}", args.proof.display());
     let proof = ZacProofFile::load(&args.proof)

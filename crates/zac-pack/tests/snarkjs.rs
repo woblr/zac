@@ -254,3 +254,118 @@ fn prove_rejects_a_key_for_another_circuit_or_curve() {
         stderr(&out)
     );
 }
+
+// ── Registry ──────────────────────────────────────────────────────────────────
+
+/// Build the bn128 Groth16 fixture at a fixed time.
+fn build_at(time: &str, version: &str, output: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_zac-pack"))
+        .args(["build", "--name", "test", "--circuit-version", version])
+        .arg("--r1cs")
+        .arg(fixture("bn128", "circuit.r1cs"))
+        .arg("--vkey")
+        .arg(fixture("bn128", "groth16.vkey.json"))
+        .arg("--output")
+        .arg(output)
+        .env("SOURCE_DATE_EPOCH", time)
+        .output()
+        .unwrap()
+}
+
+fn registry_add(registry: &Path, files: &[&Path]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_zac-pack"))
+        .arg("registry-add")
+        .arg("--registry")
+        .arg(registry)
+        .args(files)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn builds_are_reproducible_with_source_date_epoch() {
+    let dir = out_dir("reproducible");
+    let [a, b, c] = ["a.zac", "b.zac", "c.zac"].map(|f| dir.join(f));
+    ok(build_at("1700000000", "1.0.0", &a));
+    ok(build_at("1700000000", "1.0.0", &b));
+    ok(build_at("1700000001", "1.0.0", &c));
+    assert_eq!(fs::read(&a).unwrap(), fs::read(&b).unwrap());
+    assert_ne!(fs::read(&a).unwrap(), fs::read(&c).unwrap());
+    assert!(!build_at("yesterday", "1.0.0", &a).status.success());
+}
+
+#[test]
+fn registry_stores_files_by_hash_and_keeps_versions_fixed() {
+    let dir = out_dir("registry");
+    let registry = dir.join("registry");
+    let [v1, v1_changed, v2] = ["v1.zac", "v1-changed.zac", "v2.zac"].map(|f| dir.join(f));
+    ok(build_at("1700000000", "1.0.0", &v1));
+    ok(build_at("1700000001", "1.0.0", &v1_changed));
+    ok(build_at("1700000000", "2.0.0", &v2));
+    let index = || fs::read_to_string(registry.join("index.json")).unwrap();
+
+    ok(registry_add(&registry, &[&v1]));
+    let first = index();
+    ok(registry_add(&registry, &[&v1])); // adding it again changes nothing
+    assert_eq!(index(), first);
+
+    // A new file under a published version is refused, along with its batch.
+    let out = registry_add(&registry, &[&v2, &v1_changed]);
+    assert!(
+        stderr(&out).contains("already published"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(index(), first);
+    assert_eq!(fs::read_dir(registry.join("sha256")).unwrap().count(), 1);
+
+    ok(registry_add(&registry, &[&v2]));
+    let json: serde_json::Value = serde_json::from_str(&index()).unwrap();
+    assert_eq!(json["zac_registry"], 1);
+    let circuits = json["circuits"].as_array().unwrap();
+    assert_eq!(circuits.len(), 2);
+    for (entry, source) in circuits.iter().zip([&v1, &v2]) {
+        let hash = entry["hash"].as_str().unwrap().strip_prefix("0x").unwrap();
+        let stored = fs::read(registry.join(format!("sha256/{hash}.zac"))).unwrap();
+        assert_eq!(stored, fs::read(source).unwrap());
+        assert_eq!(entry["size"], stored.len());
+        let zac = zac_core::ZacFile::parse(&stored).unwrap();
+        assert_eq!(hash, hex::encode(zac.file_hash));
+    }
+
+    // An index from a future layout is left alone.
+    let future = first.replace("\"zac_registry\": 1", "\"zac_registry\": 2");
+    fs::write(registry.join("index.json"), &future).unwrap();
+    assert!(!registry_add(&registry, &[&v1]).status.success());
+    assert_eq!(index(), future);
+}
+
+#[test]
+fn verify_can_pin_the_circuit_hash() {
+    let dir = out_dir("pin");
+    let zac = build("bn128", "groth16", &dir);
+    let proof = dir.join("p.zacproof");
+    ok(prove(
+        &zac,
+        &fixture("bn128", "groth16.zkey"),
+        &fixture("bn128", "circuit.wtns"),
+        &proof,
+    ));
+    let verify_pinned = |hash: &str| {
+        zac_pack(
+            "verify",
+            [
+                ("--zac", zac.as_path()),
+                ("--proof", &proof),
+                ("--zac-hash", Path::new(hash)),
+            ],
+        )
+    };
+    let hash = hex::encode(zac_core::ZacFile::load(&zac).unwrap().file_hash);
+    ok(verify_pinned(&format!("0x{hash}")));
+    ok(verify_pinned(&hash.to_uppercase()));
+    for wrong in ["0x", &hash[..62], &"0".repeat(64)] {
+        let out = verify_pinned(wrong);
+        assert!(stderr(&out).contains("not the expected circuit"));
+    }
+}
