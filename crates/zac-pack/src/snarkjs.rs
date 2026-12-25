@@ -189,17 +189,18 @@ impl<Q: PrimeField, R: PrimeField> Encoder<Q, R> {
         Ok(self.out)
     }
 
-    fn signals(mut self, json: &Value) -> Result<Vec<[u8; 32]>> {
+    fn signals(self, json: &Value) -> Result<Vec<[u8; 32]>> {
         let signals: Vec<String> =
             serde_json::from_value(json.clone()).context("expected an array of decimal strings")?;
-        for (i, s) in signals.iter().enumerate() {
-            self.scalar(s).with_context(|| format!("signal {i}"))?;
-        }
-        Ok(self
-            .out
-            .chunks_exact(32)
-            .map(|c| c.try_into().expect("chunks are 32 bytes"))
-            .collect())
+        signals
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let value = decimal::<R>(s).with_context(|| format!("signal {i}"))?;
+                <[u8; 32]>::try_from(value.into_bigint().to_bytes_le())
+                    .map_err(|_| anyhow!("scalar field is not 32 bytes"))
+            })
+            .collect()
     }
 }
 
