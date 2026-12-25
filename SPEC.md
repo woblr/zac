@@ -105,7 +105,7 @@ Offset  Size  Type      Field
 
 Constraints (parser **MUST** enforce):
 
-- Section entries do not overlap.
+- Section entries do not overlap, and no section type appears twice.
 - Every section lies entirely within `[9 + section_count*12, file_size - 4)`.
 - `META` and `INTERFACE` sections **MUST** be present.
 - `VKEY` section **MUST** be present iff `HAS_VKEY` is set.
@@ -258,8 +258,8 @@ pi_b : G2 = 128 bytes
 pi_c : G1 =  64 bytes
 ```
 
-Coordinates are 32-byte big-endian Fq values, parsed via
-`Fq::from_be_bytes_mod_order`.
+Coordinates are 32-byte big-endian Fq values. They **MUST** be canonical
+(`< Fq_modulus`); verifiers **MUST** reject other encodings.
 
 #### Groth16 / BLS12-381 — 384 bytes fixed
 
@@ -291,6 +291,10 @@ data[]   : u8[data_len]  (raw snarkjs JSON bytes)
 ```
 
 ### 3.4 public_signals encoding
+
+The CRC32 follows the last public signal directly; a parser **MUST** reject
+extra bytes in between. For Halo2, `public_signals` **MUST** equal the instance
+values of §3.3 concatenated in column order.
 
 Each public signal is a **32-byte little-endian** field element of the
 scalar field `Fr` of the curve in §3.2. Values **MUST** be canonical
@@ -356,6 +360,7 @@ Honest files sit well below all of them.
 | `MAX_META_JSON_SIZE`           | 1 MiB     | META and INTERFACE JSON before deserialization        |
 | `MAX_PUBLIC_SIGNALS`           | 4096      | `.zacproof.public_count`; total Halo2 instance values |
 | `MAX_HALO2_PROOF_SIZE`         | 16 MiB    | Halo2 `proof_len` field                               |
+| `MAX_RAW_PROOF_SIZE`           | 1 MiB     | PLONK / FFLonk `data_len` field                       |
 
 A parser **MAY** enforce stricter limits. A parser **SHOULD NOT** relax
 these on untrusted input.
