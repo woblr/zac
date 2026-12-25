@@ -60,6 +60,9 @@ pub enum ZacError {
     #[error("Public signals do not match the proof's Halo2 instance columns")]
     PublicSignalMismatch,
 
+    #[error("The witness does not satisfy the circuit")]
+    UnsatisfiedWitness,
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 

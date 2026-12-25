@@ -58,7 +58,8 @@ fn main() {
     };
 
     if let Err(e) = result {
-        eprintln!("error: {e}");
+        // {:#} prints the whole cause chain, not just the outermost context.
+        eprintln!("error: {e:#}");
         std::process::exit(1);
     }
 }

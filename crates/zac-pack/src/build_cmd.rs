@@ -235,6 +235,11 @@ fn default_interface(n_public: u32) -> InterfaceSection {
     }
 }
 
+fn parse_curve(name: &str) -> Result<zac_core::Curve> {
+    zac_core::Curve::from_str_meta(&name.to_lowercase())
+        .map_err(|_| anyhow::anyhow!("unknown curve '{name}'"))
+}
+
 // ── Build command ─────────────────────────────────────────────────────────────
 
 pub fn run(args: BuildArgs) -> Result<()> {
@@ -257,17 +262,13 @@ pub fn run(args: BuildArgs) -> Result<()> {
             args.protocol
         );
     }
-    if snarkjs_vk.curve.to_lowercase() != args.curve.to_lowercase() {
-        bail!(
-            "curve mismatch: vkey says '{}', you specified '{}'",
-            snarkjs_vk.curve,
-            args.curve
-        );
+    let curve = parse_curve(&snarkjs_vk.curve).context("curve in vkey.json")?;
+    let requested = parse_curve(&args.curve).context("--curve")?;
+    if curve != requested {
+        bail!("curve mismatch: vkey says '{curve}', you specified '{requested}'");
     }
 
     // ── Convert vkey to binary ────────────────────────────────────────────────
-    let curve = zac_core::types::Curve::from_str_meta(&snarkjs_vk.curve.to_lowercase())
-        .map_err(|e| anyhow::anyhow!("unknown curve in vkey.json: {e}"))?;
     let vkey_binary =
         serialize_vkey_binary(&snarkjs_vk, curve).context("serializing vkey to binary")?;
 
@@ -287,7 +288,7 @@ pub fn run(args: BuildArgs) -> Result<()> {
         name: args.name.clone(),
         version: "1.0.0".into(),
         protocol: args.protocol.to_lowercase(),
-        curve: snarkjs_vk.curve.to_lowercase(),
+        curve: curve.to_string(),
         compiler: "circom".into(),
         compiler_version: args.compiler_version.clone(),
         created_at,

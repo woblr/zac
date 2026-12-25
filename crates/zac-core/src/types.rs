@@ -141,7 +141,8 @@ impl Curve {
     pub fn from_str_meta(s: &str) -> ZacResult<Self> {
         match s {
             "bn128" => Ok(Self::Bn128),
-            "bls12_381" => Ok(Self::Bls12_381),
+            // snarkjs writes "bls12381"; "bls12_381" is the name META uses.
+            "bls12_381" | "bls12381" => Ok(Self::Bls12_381),
             "bls12_377" => Ok(Self::Bls12_377),
             "pasta" => Ok(Self::Pasta),
             _ => Err(ZacError::UnknownCurve(0xFF)),
