@@ -100,6 +100,12 @@ Tested against files made by snarkjs 0.7.5. The code has not been audited.
 
 ## Quick Start
 
+### Download
+
+The [releases page](https://github.com/woblr/zac/releases) has `zac-pack` for Linux, macOS and Windows, and the `zac-wasm` package for browsers and Node.js. `SHA256SUMS` lists the checksums. The macOS and Windows binaries are not code-signed, so the system may ask for confirmation on first use.
+
+To build from source instead:
+
 ### Prerequisites
 
 - Rust 1.85+ (`rustup update stable`)
