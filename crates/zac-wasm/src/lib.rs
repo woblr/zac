@@ -63,7 +63,7 @@ pub fn verify(zac: &[u8], proof: &[u8]) -> Result<Verified, JsError> {
     zac_core::verify(&zac, &proof)?;
     Ok(Verified {
         public_signals: proof.public_signals_decimal()?,
-        zac_hash: proof.zac_hash_hex(),
+        zac_hash: format!("0x{}", proof.zac_hash_hex()),
         name: zac.meta.name,
         protocol: zac.meta.protocol,
         curve: zac.meta.curve,

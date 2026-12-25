@@ -483,7 +483,7 @@ import init, { verify } from "./pkg/zac_wasm.js";
 await init();
 
 const result = verify(zacBytes, proofBytes); // Uint8Array; throws if not valid
-if (result.zacHash !== EXPECTED_ZAC_HASH) throw new Error("unknown circuit");
+if (result.zacHash !== "0x68d0b0af…") throw new Error("unknown circuit");
 console.log(result.publicSignals); // ["12", "147"]
 ```
 
