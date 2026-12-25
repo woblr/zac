@@ -1,0 +1,119 @@
+# Builds the release files. Pushing a tag `vX.Y.Z` also creates a draft release
+# with them; check it, then publish it by hand.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  binary:
+    name: zac-pack ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          # musl: one static binary that runs on any distribution.
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: endsWith(matrix.target, '-musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --release --locked -p zac-pack --target "$TARGET"
+      - name: prove and verify with the built binary
+        run: |
+          bin=target/$TARGET/release/zac-pack src=fixtures/snarkjs/bn128
+          "$bin" --version
+          "$bin" build --name smoke --r1cs $src/circuit.r1cs --vkey $src/groth16.vkey.json -o smoke.zac
+          "$bin" prove --zac smoke.zac --zkey $src/groth16.zkey --wtns $src/circuit.wtns -o smoke.zacproof
+          "$bin" verify --zac smoke.zac --proof smoke.zacproof
+      - name: package
+        run: |
+          dir=zac-pack-$TARGET
+          mkdir "$dir"
+          cp README.md SPEC.md LICENSE "$dir"
+          if [[ $TARGET == *windows* ]]; then
+            cp "target/$TARGET/release/zac-pack.exe" "$dir"
+            7z a "$dir.zip" "$dir"
+          else
+            cp "target/$TARGET/release/zac-pack" "$dir"
+            tar czf "$dir.tar.gz" "$dir"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zac-pack-${{ matrix.target }}
+          path: zac-pack-${{ matrix.target }}.*
+          if-no-files-found: error
+
+  wasm:
+    name: zac-wasm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: read the wasm-bindgen version from Cargo.lock
+        id: bindgen
+        run: echo "version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: crates/zac-wasm/tests/run.sh
+      - name: package
+        run: |
+          mkdir zac-wasm
+          cp LICENSE zac-wasm
+          for target in web nodejs; do
+            wasm-bindgen --target $target --out-dir zac-wasm/$target \
+              target/wasm32-unknown-unknown/release/zac_wasm.wasm
+          done
+          tar czf zac-wasm.tar.gz zac-wasm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zac-wasm
+          path: zac-wasm.tar.gz
+          if-no-files-found: error
+
+  draft:
+    name: draft release
+    if: github.event_name == 'push'
+    needs: [binary, wasm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: the tag must match the version in Cargo.toml
+        run: grep -qx "version     = \"${TAG#v}\"" Cargo.toml
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum * | tee SHA256SUMS
+      - run: gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes "" dist/*
