@@ -8,6 +8,7 @@ mod extract_cmd;
 mod inspect_cmd;
 mod pack_proof_cmd;
 mod prove_cmd;
+mod snarkjs;
 mod verify_cmd;
 
 use anyhow::Result;
@@ -26,7 +27,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Package a circuit into a .zac file  (Groth16: from snarkjs artifacts)
+    /// Package a circuit into a .zac file  (from snarkjs artifacts)
     Build(build_cmd::BuildArgs),
 
     /// Inspect a .zac or .zacproof file

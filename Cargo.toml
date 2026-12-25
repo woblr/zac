@@ -23,6 +23,7 @@ zstd        = "0.13"
 # checksum / hash
 crc32fast   = "1"
 sha2        = "0.10"
+sha3        = "0.10"
 
 # binary I/O
 byteorder   = "1"

@@ -9,7 +9,7 @@ use ark_ec::{
     short_weierstrass::{Affine, SWCurveConfig},
     AffineRepr, CurveGroup, VariableBaseMSM,
 };
-use ark_ff::{BigInteger, FftField, Field, LegendreSymbol, PrimeField, UniformRand};
+use ark_ff::{BigInteger, FftField, Field, PrimeField, UniformRand};
 use ark_poly::{EvaluationDomain, Radix2EvaluationDomain};
 use rand::rngs::OsRng;
 
@@ -18,7 +18,10 @@ use super::zkey::{
     SECTION_IC, SECTION_POINTS_A, SECTION_POINTS_B1, SECTION_POINTS_B2, SECTION_POINTS_C,
     SECTION_POINTS_H,
 };
-use crate::error::{ZacError, ZacResult};
+use crate::{
+    error::{ZacError, ZacResult},
+    protocols::kzg::{root_of_unity, smallest_non_residue},
+};
 
 fn err(msg: impl Into<String>) -> ZacError {
     ZacError::PointDeserialize(msg.into())
@@ -125,9 +128,8 @@ fn write_point<P: SWCurveConfig>(out: &mut Vec<u8>, point: &Affine<P>) -> ZacRes
 
 /// The evaluation domain snarkjs uses, plus the shift to its odd coset.
 ///
-/// snarkjs derives roots of unity from the smallest quadratic non-residue.
-/// arkworks uses the field's generator instead, which for BLS12-381 is a
-/// different number, and that would permute every evaluation.
+/// The roots must be snarkjs' own (see [`root_of_unity`]); arkworks' would
+/// permute every evaluation on BLS12-381.
 fn snarkjs_domain<F: PrimeField>(size: usize) -> ZacResult<(Radix2EvaluationDomain<F>, F)> {
     if !size.is_power_of_two() || size.trailing_zeros() > F::TWO_ADICITY {
         return Err(err(format!(".zkey: invalid domain size {size}")));
@@ -135,20 +137,11 @@ fn snarkjs_domain<F: PrimeField>(size: usize) -> ZacResult<(Radix2EvaluationDoma
     let mut domain = Radix2EvaluationDomain::<F>::new(size)
         .ok_or_else(|| err(format!(".zkey: invalid domain size {size}")))?;
 
-    let non_residue = (2u64..)
-        .map(F::from)
-        .find(|x| x.legendre() == LegendreSymbol::QuadraticNonResidue)
-        .expect("odd prime fields have non-residues");
-    // root_of_unity(power) has order 2^power.
-    let root_of_unity = |power: u32| {
-        (power..F::TWO_ADICITY).fold(non_residue.pow(F::TRACE), |root, _| root.square())
-    };
-
     let power = size.trailing_zeros();
-    domain.group_gen = root_of_unity(power);
+    domain.group_gen = root_of_unity::<F>(power);
     domain.group_gen_inv = domain.group_gen.inverse().expect("roots are non-zero");
     let shift = if power == F::TWO_ADICITY {
-        non_residue.square()
+        smallest_non_residue::<F>().square()
     } else {
         root_of_unity(power + 1)
     };

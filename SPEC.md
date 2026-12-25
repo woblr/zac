@@ -204,6 +204,34 @@ vk_len     : u32_le
 vk[]       : VerifyingKey<G1Affine>  (halo2_proofs RawBytes format)
 ```
 
+#### PLONK (BN254 and BLS12-381)
+
+```
+power      : u32_le            (domain size is 2^power)
+n_public   : u32_le
+k1, k2     : Fr                (32 bytes LE each)
+Qm Ql Qr Qo Qc S1 S2 S3 : G1
+X_2        : G2
+```
+
+#### FFLonk / BN254
+
+```
+power      : u32_le
+n_public   : u32_le
+k1, k2     : Fr
+w3         : Fr                (primitive cube root of unity)
+wr         : Fr                (cube root of the domain generator)
+C0         : G1
+X_2        : G2
+```
+
+G1 and G2 use the coordinate sizes and order of the Groth16 layouts above. A
+G1 or G2 value of all zeros is the identity, which is legal in PLONK and FFLonk
+keys and proofs: a selector the circuit never uses commits to zero. The domain
+generator is not stored; it is `g^((r-1)/2^power)` where `g` is the smallest
+quadratic non-residue of Fr, as in snarkjs.
+
 ### 2.8 file_hash
 
 `file_hash` is `SHA-256(.zac bytes [0..file_size - 4])` — i.e. the entire
@@ -283,12 +311,30 @@ for each column:
 `ncols` and `col_len` are u32 (not u16) — sized for arbitrary Halo2
 instance shapes.
 
-#### PLONK / FFLonk — raw (bridge mode)
+#### PLONK / FFLonk — length-prefixed
 
 ```
 data_len : u32_le
-data[]   : u8[data_len]  (raw snarkjs JSON bytes)
+data[]   : u8[data_len]
 ```
+
+`data` for PLONK:
+
+```
+A B C Z T1 T2 T3 Wxi Wxiw                        : G1
+eval_a eval_b eval_c eval_s1 eval_s2 eval_zw     : Fr (32 bytes LE)
+```
+
+`data` for FFLonk:
+
+```
+C1 C2 W1 W2                                      : G1
+ql qr qm qo qc s1 s2 s3 a b c z zw t1w t2w       : Fr (32 bytes LE)
+```
+
+Both use the Keccak-256 transcript of snarkjs 0.7. A verifier **MUST** reject
+trailing bytes. Earlier drafts stored snarkjs JSON here; no released parser
+could read those files back, so that form is not supported.
 
 ### 3.4 public_signals encoding
 
@@ -318,8 +364,8 @@ failure:
 7. `.zacproof.public_count` equals `.zac.INTERFACE.public_inputs.length`.
 8. If `.zac.META.vk_fingerprint` is present, it equals
    `"0x" + SHA-256(.zac.VKEY canonical bytes)`.
-9. For each G1/G2 point in VKEY and proof: on curve, not the identity, in
-   the prime-order subgroup.
+9. For each G1/G2 point in VKEY and proof: on curve and in the prime-order
+   subgroup. For Groth16 it must also not be the identity.
 10. Each public signal decodes canonically as `Fr` (`< modulus`).
 11. **Cryptographic proof** verifies against VKEY, public signals, and (for
     Halo2) the Blake2b transcript.
@@ -374,7 +420,9 @@ these on untrusted input.
 | Groth16        | BN254       | 1–5 MB        | 312–600 B    |
 | Groth16        | BLS12-381   | 1–7 MB        | 456–900 B    |
 | Halo2 (KZG)    | BN254       | 2–50 MB *     | 2–20 KB      |
-| PLONK          | BN254       | 1–5 MB        | ~1 KB (raw)  |
+| PLONK          | BN254       | 1–5 MB        | 824 B + signals |
+| PLONK          | BLS12-381   | 1–5 MB        | 1112 B + signals |
+| FFLonk         | BN254       | 1–5 MB        | 796 B + signals |
 
 \* Halo2 `.zac` files embed KZG SRS parameters; for large circuits (k ≥ 20)
 these can exceed 1 GB. Use `META.wasm_url` (and a planned `params_url`) to
