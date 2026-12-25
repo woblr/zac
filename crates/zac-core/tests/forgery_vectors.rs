@@ -207,6 +207,26 @@ fn verify_rejects_identity_proof_point() {
     assert!(verify(&zac, &zacproof).is_err());
 }
 
+#[test]
+fn verify_rejects_non_canonical_point_coordinate() {
+    let (vkey_bytes, mut proof, x_le) = real_groth16_artifacts();
+    // y + q encodes the same point as y. BN254's q leaves room for it in 32
+    // bytes, so accepting it would make every proof malleable.
+    let q = ark_bn254::Fq::MODULUS.to_bytes_be();
+    let mut carry = 0u16;
+    for i in (0..32).rev() {
+        let sum = proof.pi_a.0[32 + i] as u16 + q[i] as u16 + carry;
+        proof.pi_a.0[32 + i] = sum as u8;
+        carry = sum >> 8;
+    }
+    assert_eq!(carry, 0, "y + q must fit in 32 bytes");
+
+    let zac = build_zac(vkey_bytes, one_input_interface());
+    let zacproof = ZacProofFile::new_groth16(zac.file_hash, Curve::Bn128, 0, proof, vec![x_le]);
+    let msg = verify(&zac, &zacproof).unwrap_err().to_string();
+    assert!(msg.contains("non-canonical"), "got: {msg}");
+}
+
 // ── Parser hardening fixes ────────────────────────────────────────────────────
 
 #[test]

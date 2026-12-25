@@ -57,6 +57,9 @@ pub enum ZacError {
     DecompressError(String),
 
     // Non-spec I/O and parse errors
+    #[error("Public signals do not match the proof's Halo2 instance columns")]
+    PublicSignalMismatch,
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 

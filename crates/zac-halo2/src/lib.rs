@@ -52,6 +52,7 @@ use halo2_proofs::{
     SerdeFormat,
 };
 use halo2curves::bn256::{Bn256, Fr, G1Affine};
+use halo2curves::ff::PrimeField;
 use sha2::{Digest, Sha256};
 
 use zac_core::{
@@ -89,28 +90,55 @@ fn encode_vkey_section(
     Ok(out)
 }
 
+/// Split `len (u32_le) ‖ bytes[len]` off the front of `data`.
+fn split_prefixed(data: &[u8]) -> ZacResult<(&[u8], &[u8])> {
+    let eof = || ZacError::UnexpectedEof { offset: data.len() };
+    let (len, rest) = data.split_first_chunk::<4>().ok_or_else(eof)?;
+    rest.split_at_checked(u32::from_le_bytes(*len) as usize)
+        .ok_or_else(eof)
+}
+
 fn decode_vkey_section<ConcreteCircuit: Circuit<Fr>>(
     data: &[u8],
 ) -> ZacResult<(ParamsKZG<Bn256>, VerifyingKey<G1Affine>)> {
-    if data.len() < 8 {
-        return Err(ZacError::UnexpectedEof { offset: 8 });
+    let (params_bytes, rest) = split_prefixed(data)?;
+    let (vk_bytes, rest) = split_prefixed(rest)?;
+    if !rest.is_empty() {
+        return Err(ZacError::PointDeserialize(format!(
+            "{} trailing bytes in Halo2 VKEY section",
+            rest.len()
+        )));
     }
 
-    let params_len = u32::from_le_bytes(data[0..4].try_into().unwrap()) as usize;
-    if data.len() < 4 + params_len + 4 {
-        return Err(ZacError::UnexpectedEof {
-            offset: 4 + params_len,
-        });
+    // `ParamsKZG::read` computes `1 << k` from the file without a bound, and
+    // `VerifyingKey::read` allocates 2^k flags per selector. Pin both k values
+    // to the number of bytes actually present before calling them.
+    // Params: k (u32_le) ‖ g[2^k] ‖ g_lagrange[2^k] ‖ g2 ‖ s_g2, uncompressed.
+    let k = params_bytes
+        .first_chunk::<4>()
+        .map(|b| u32::from_le_bytes(*b))
+        .ok_or(ZacError::UnexpectedEof { offset: 4 })?;
+    let expected = 1usize
+        .checked_shl(k)
+        .and_then(|n| n.checked_mul(2 * 64))
+        .and_then(|n| n.checked_add(4 + 2 * 128));
+    if k > <Fr as PrimeField>::S || expected != Some(params_bytes.len()) {
+        return Err(ZacError::PointDeserialize(format!(
+            "params: k={k} does not match {} bytes",
+            params_bytes.len()
+        )));
+    }
+    // VK: version (u8) ‖ k (u8) ‖ …
+    if vk_bytes.get(1).map(|b| u32::from(*b)) != Some(k) {
+        return Err(ZacError::PointDeserialize(
+            "vk: circuit size does not match the KZG params".into(),
+        ));
     }
 
-    let params = ParamsKZG::<Bn256>::read(&mut BufReader::new(&data[4..4 + params_len]))
+    let params = ParamsKZG::<Bn256>::read(&mut BufReader::new(params_bytes))
         .map_err(|e| ZacError::PointDeserialize(format!("params: {e}")))?;
-
-    let vk_start = 4 + params_len;
-    let vk_len = u32::from_le_bytes(data[vk_start..vk_start + 4].try_into().unwrap()) as usize;
-
     let vk = VerifyingKey::<G1Affine>::read::<_, ConcreteCircuit>(
-        &mut BufReader::new(&data[vk_start + 4..vk_start + 4 + vk_len]),
+        &mut BufReader::new(vk_bytes),
         SerdeFormat::RawBytes,
     )
     .map_err(|e| ZacError::PointDeserialize(format!("vk: {e}")))?;
@@ -240,15 +268,16 @@ pub fn pack_proof(
         .unwrap_or_default()
         .as_secs();
 
-    // Re-parse to get correct file_hash
-    let zac_bytes = zac.to_bytes()?;
-    let zac_reparsed = ZacFile::parse(&zac_bytes)?;
+    // A parsed `.zac` knows the hash of its own bytes. Re-serializing it could
+    // yield different bytes (another zstd version, unknown META fields), so only
+    // do that for a freshly built ZacFile, whose hash is still zero.
+    let file_hash = if zac.file_hash == [0u8; 32] {
+        ZacFile::parse(&zac.to_bytes()?)?.file_hash
+    } else {
+        zac.file_hash
+    };
 
-    Ok(ZacProofFile::new_halo2(
-        zac_reparsed.file_hash,
-        timestamp,
-        h2_proof,
-    ))
+    Ok(ZacProofFile::new_halo2(file_hash, timestamp, h2_proof))
 }
 
 // ── Verification ──────────────────────────────────────────────────────────────
@@ -312,6 +341,11 @@ pub fn verify<ConcreteCircuit: Circuit<Fr>>(
             circuit: Protocol::Halo2,
         });
     };
+
+    // The parser enforces this too, but a ZacProofFile can be built in memory.
+    if h2.flat_instances() != proof_file.public_signals {
+        return Err(ZacError::PublicSignalMismatch);
+    }
 
     // 4. If META carries a VK fingerprint, the embedded VKEY bytes must
     //    hash to that fingerprint. Defense in depth — file_hash already
@@ -609,5 +643,83 @@ mod tests {
 
         let result = verify::<MulCircuit>(&zac, &zacproof);
         assert!(result.is_err(), "Tampered proof must fail verification");
+    }
+
+    // ── Tests: untrusted input ────────────────────────────────────────────────
+
+    /// A valid (.zac, .zacproof) pair proving 3 * 4 = 12.
+    fn proven_mul() -> (ZacFile, ZacProofFile) {
+        let circuit = MulCircuit {
+            a: Value::known(Fr::from(3u64)),
+            b: Value::known(Fr::from(4u64)),
+        };
+        let out = Fr::from(12u64);
+        let params = ParamsKZG::<Bn256>::setup(4, OsRng);
+        let vk = keygen_vk(&params, &circuit).unwrap();
+        let pk = keygen_pk(&params, clone_vk(&vk), &circuit).unwrap();
+        let bytes = ZacHalo2Builder::new("mul")
+            .params(clone_params(&params))
+            .vk(vk)
+            .interface(one_pub_interface())
+            .build()
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let zac = ZacFile::parse(&bytes).unwrap();
+        let mut transcript = Blake2bWrite::<_, G1Affine, Challenge255<_>>::init(vec![]);
+        create_proof::<KZGCommitmentScheme<Bn256>, ProverSHPLONK<Bn256>, _, _, _, _>(
+            &params,
+            &pk,
+            &[circuit],
+            &[&[&[out]]],
+            OsRng,
+            &mut transcript,
+        )
+        .unwrap();
+        let proof = pack_proof(&zac, transcript.finalize(), vec![vec![out.to_bytes()]]).unwrap();
+        (zac, proof)
+    }
+
+    #[test]
+    fn rejects_public_signals_that_differ_from_verified_instances() {
+        let (zac, mut proof) = proven_mul();
+        verify::<MulCircuit>(&zac, &proof).expect("untouched proof is valid");
+
+        // The proof is still valid for 12, but the header now advertises 13.
+        proof.public_signals[0] = Fr::from(13u64).to_bytes();
+        assert!(matches!(
+            verify::<MulCircuit>(&zac, &proof),
+            Err(ZacError::PublicSignalMismatch)
+        ));
+        assert!(matches!(
+            ZacProofFile::parse(&proof.to_bytes()),
+            Err(ZacError::PublicSignalMismatch)
+        ));
+    }
+
+    #[test]
+    fn malformed_vkey_sections_are_errors_not_panics() {
+        let (zac, _) = proven_mul();
+        let good = zac.vkey_bytes;
+        decode_vkey_section::<MulCircuit>(&good).expect("untouched section decodes");
+
+        for len in (0..good.len()).step_by(7) {
+            assert!(decode_vkey_section::<MulCircuit>(&good[..len]).is_err());
+        }
+        // params k = 40, 63, 64, u32::MAX: 2^k must never be allocated.
+        for k in [40u32, 63, 64, u32::MAX] {
+            let mut bad = good.clone();
+            bad[4..8].copy_from_slice(&k.to_le_bytes());
+            assert!(decode_vkey_section::<MulCircuit>(&bad).is_err());
+        }
+        // vk length prefix past the end of the section.
+        let params_len = u32::from_le_bytes(good[..4].try_into().unwrap()) as usize;
+        let mut bad = good.clone();
+        bad[4 + params_len..8 + params_len].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(decode_vkey_section::<MulCircuit>(&bad).is_err());
+        // vk k = 28 would reserve 2^28 flags per selector.
+        let mut bad = good;
+        bad[8 + params_len + 1] = 28;
+        assert!(decode_vkey_section::<MulCircuit>(&bad).is_err());
     }
 }

@@ -142,6 +142,17 @@ impl ZacFile {
         // types, which would let a malicious file present different content
         // to different parsers.
         {
+            for (i, e) in entries.iter().enumerate() {
+                if entries[..i]
+                    .iter()
+                    .any(|p| p.section_type == e.section_type)
+                {
+                    return Err(ZacError::PointDeserialize(format!(
+                        "duplicate {} section",
+                        e.section_type.name()
+                    )));
+                }
+            }
             let mut by_offset = entries.clone();
             by_offset.sort_by_key(|e| e.offset);
             for w in by_offset.windows(2) {
@@ -162,12 +173,13 @@ impl ZacFile {
                         last.section_type, end, checksum_offset,
                     )));
                 }
-                // And not into the section index either.
-                let body_start = index_end;
-                if (last.offset as usize) < body_start {
+            }
+            // The first section must start after the header and index.
+            if let Some(first) = by_offset.first() {
+                if (first.offset as usize) < index_end {
                     return Err(ZacError::PointDeserialize(format!(
                         "section {:?} overlaps header/index (offset {} < {})",
-                        last.section_type, last.offset, body_start,
+                        first.section_type, first.offset, index_end,
                     )));
                 }
             }
@@ -207,6 +219,19 @@ impl ZacFile {
         let iface_entry = find(SectionType::Interface).ok_or_else(|| ZacError::MissingSection {
             section_type: "INTERFACE".into(),
         })?;
+
+        // Flags and index must agree in both directions (SPEC §2.3).
+        for (flag, kind) in [
+            (zac_flags.has_vkey(), SectionType::Vkey),
+            (zac_flags.has_wasm(), SectionType::Wasm),
+        ] {
+            if !flag && find(kind).is_some() {
+                return Err(ZacError::PointDeserialize(format!(
+                    "{} section present but its header flag is not set",
+                    kind.name()
+                )));
+            }
+        }
 
         // VKEY is required when HAS_VKEY flag is set
         let vkey_entry = if zac_flags.has_vkey() {
@@ -312,6 +337,17 @@ impl ZacFile {
             data: Vec<u8>,
         }
 
+        // Derive the presence flags from the content so the header can never
+        // contradict the section index.
+        let has_vkey = ZacFlags(self.flags).has_vkey() || !self.vkey_bytes.is_empty();
+        let mut flags = self.flags & !(ZacFlags::HAS_VKEY | ZacFlags::HAS_WASM);
+        if has_vkey {
+            flags |= ZacFlags::HAS_VKEY;
+        }
+        if wasm_data.is_some() {
+            flags |= ZacFlags::HAS_WASM;
+        }
+
         let mut sections = vec![
             Section {
                 kind: SectionType::Meta,
@@ -321,11 +357,13 @@ impl ZacFile {
                 kind: SectionType::Interface,
                 data: iface_data,
             },
-            Section {
+        ];
+        if has_vkey {
+            sections.push(Section {
                 kind: SectionType::Vkey,
                 data: vkey_data,
-            },
-        ];
+            });
+        }
         if let Some(w) = wasm_data {
             sections.push(Section {
                 kind: SectionType::Wasm,
@@ -344,6 +382,12 @@ impl ZacFile {
             offsets.push(cursor);
             cursor += s.data.len();
         }
+        // Offsets and sizes are u32 on disk; refuse to write truncated ones.
+        if u32::try_from(cursor).is_err() {
+            return Err(ZacError::PointDeserialize(format!(
+                "file body is {cursor} bytes, exceeds the format's 4 GiB limit"
+            )));
+        }
 
         // Write header
         let mut out = Vec::with_capacity(cursor + 4);
@@ -351,7 +395,7 @@ impl ZacFile {
 
         let version_raw = ((self.version_major as u16) << 8) | self.version_minor as u16;
         out.extend_from_slice(&version_raw.to_le_bytes());
-        out.extend_from_slice(&self.flags.to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
         out.push(section_count);
 
         // Write section index

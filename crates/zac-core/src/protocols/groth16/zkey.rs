@@ -166,22 +166,7 @@ impl ZkeyFile {
         let version = cur.read_u32::<LittleEndian>()?;
         let n_sections = cur.read_u32::<LittleEndian>()?;
 
-        let mut sections: HashMap<u32, Vec<u8>> = HashMap::new();
-
-        for _ in 0..n_sections {
-            let stype = cur.read_u32::<LittleEndian>()?;
-            let size = cur.read_u64::<LittleEndian>()? as usize;
-            let start = cur.position() as usize;
-
-            if bytes.len() < start + size {
-                return Err(ZacError::UnexpectedEof {
-                    offset: start + size,
-                });
-            }
-
-            sections.insert(stype, bytes[start..start + size].to_vec());
-            cur.set_position((start + size) as u64);
-        }
+        let sections = read_sections(&mut cur, n_sections)?;
 
         Ok(Self { version, sections })
     }
@@ -335,14 +320,7 @@ impl WtnsFile {
         let _version = cur.read_u32::<LittleEndian>()?;
         let n_sections = cur.read_u32::<LittleEndian>()?;
 
-        let mut sections: HashMap<u32, Vec<u8>> = HashMap::new();
-        for _ in 0..n_sections {
-            let stype = cur.read_u32::<LittleEndian>()?;
-            let size = cur.read_u64::<LittleEndian>()? as usize;
-            let start = cur.position() as usize;
-            sections.insert(stype, bytes[start..start + size].to_vec());
-            cur.set_position((start + size) as u64);
-        }
+        let sections = read_sections(&mut cur, n_sections)?;
 
         // Section 1: header
         let hdr = sections.get(&1).ok_or_else(|| ZacError::MissingSection {
@@ -380,14 +358,30 @@ impl WtnsFile {
 
 // ── Low-level helpers ─────────────────────────────────────────────────────────
 
+/// Read `n` iden3 container sections: `{ type: u32, size: u64, data }`.
+fn read_sections(cur: &mut Cursor<&[u8]>, n: u32) -> ZacResult<HashMap<u32, Vec<u8>>> {
+    let mut sections = HashMap::new();
+    for _ in 0..n {
+        let stype = cur.read_u32::<LittleEndian>()?;
+        let size = usize::try_from(cur.read_u64::<LittleEndian>()?).unwrap_or(usize::MAX);
+        if sections.insert(stype, read_bytes(cur, size)?).is_some() {
+            return Err(ZacError::PointDeserialize(format!(
+                "duplicate section {stype}"
+            )));
+        }
+    }
+    Ok(sections)
+}
+
 fn read_bytes(cur: &mut Cursor<&[u8]>, n: usize) -> ZacResult<Vec<u8>> {
     let pos = cur.position() as usize;
-    let total = cur.get_ref().len();
-    if total < pos + n {
-        return Err(ZacError::UnexpectedEof { offset: pos + n });
-    }
-    let out = cur.get_ref()[pos..pos + n].to_vec();
-    cur.set_position((pos + n) as u64);
+    let end = pos.saturating_add(n);
+    let out = cur
+        .get_ref()
+        .get(pos..end)
+        .ok_or(ZacError::UnexpectedEof { offset: end })?
+        .to_vec();
+    cur.set_position(end as u64);
     Ok(out)
 }
 

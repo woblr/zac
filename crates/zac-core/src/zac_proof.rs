@@ -4,7 +4,7 @@ pub use crate::protocols::halo2::Halo2ProofBytes;
 
 use crate::{
     error::{ZacError, ZacResult},
-    types::{Curve, Protocol, MAGIC_ZAP, MAX_PUBLIC_SIGNALS, SUPPORTED_MAJOR},
+    types::{Curve, Protocol, MAGIC_ZAP, MAX_PUBLIC_SIGNALS, MAX_RAW_PROOF_SIZE, SUPPORTED_MAJOR},
 };
 
 // ── Raw curve points (big-endian bytes, as stored in file) ────────────────────
@@ -169,13 +169,33 @@ impl ProofData {
                 let consumed = h.to_bytes().len();
                 Ok((Self::Halo2(h), consumed))
             }
-            _ => Ok((
-                Self::Raw {
-                    protocol,
-                    data: Vec::new(),
-                },
-                0,
-            )),
+            // data_len (u32_le) ‖ payload. `Raw::data` keeps the length prefix so
+            // that `to_bytes` reproduces the on-disk bytes exactly.
+            Protocol::Plonk | Protocol::Fflonk => {
+                let body = &data[offset..];
+                let Some(prefix) = body.first_chunk::<4>() else {
+                    return Err(ZacError::UnexpectedEof { offset: offset + 4 });
+                };
+                let len = u32::from_le_bytes(*prefix) as usize;
+                if len > MAX_RAW_PROOF_SIZE {
+                    return Err(ZacError::PointDeserialize(format!(
+                        "{protocol} proof is {len} bytes, exceeds limit of {MAX_RAW_PROOF_SIZE}"
+                    )));
+                }
+                let end = 4 + len;
+                if body.len() < end {
+                    return Err(ZacError::UnexpectedEof {
+                        offset: offset + end,
+                    });
+                }
+                Ok((
+                    Self::Raw {
+                        protocol,
+                        data: body[..end].to_vec(),
+                    },
+                    end,
+                ))
+            }
         }
     }
 }
@@ -323,14 +343,21 @@ impl ZacProofFile {
         }
 
         // Proof data @ offset 52 — curve required for Groth16 coordinate width
-        let (proof, proof_consumed) = ProofData::parse(protocol, curve, bytes, 52)?;
+        let (proof, proof_consumed) =
+            ProofData::parse(protocol, curve, &bytes[..checksum_offset], 52)?;
 
         // Public signals
         let sigs_start = 52 + proof_consumed;
-        if bytes.len() < sigs_start + public_count * 32 + 4 {
-            return Err(ZacError::UnexpectedEof {
-                offset: sigs_start + public_count * 32,
-            });
+        let sigs_end = sigs_start + public_count * 32;
+        if checksum_offset < sigs_end {
+            return Err(ZacError::UnexpectedEof { offset: sigs_end });
+        }
+        // Unparsed bytes would let one proof circulate as many distinct files.
+        if checksum_offset > sigs_end {
+            return Err(ZacError::PointDeserialize(format!(
+                "{} unexpected trailing bytes after public signals",
+                checksum_offset - sigs_end
+            )));
         }
 
         let mut public_signals = Vec::with_capacity(public_count);
@@ -339,6 +366,14 @@ impl ZacProofFile {
             let mut sig = [0u8; 32];
             sig.copy_from_slice(&bytes[off..off + 32]);
             public_signals.push(sig);
+        }
+
+        // Halo2 stores the instances twice. The verifier checks the columns, so
+        // the flat list must agree or readers could be shown unverified values.
+        if let ProofData::Halo2(h) = &proof {
+            if h.flat_instances() != public_signals {
+                return Err(ZacError::PublicSignalMismatch);
+            }
         }
 
         Ok(Self {

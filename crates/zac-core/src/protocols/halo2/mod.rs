@@ -103,6 +103,12 @@ impl Halo2ProofBytes {
             u32::from_le_bytes(data[4 + proof_len..8 + proof_len].try_into().unwrap()) as usize;
 
         let mut cursor = 8 + proof_len;
+        // Every column costs at least its 4-byte length prefix, so a column count
+        // the remaining bytes cannot hold is malformed. Checking first keeps a
+        // tiny file from reserving gigabytes.
+        if ncols > (data.len() - cursor) / 4 {
+            return Err(ZacError::UnexpectedEof { offset: data.len() });
+        }
         let mut instances = Vec::with_capacity(ncols);
         let mut total_instance_count: usize = 0;
 

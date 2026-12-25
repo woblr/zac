@@ -30,6 +30,9 @@ pub const MAX_PUBLIC_SIGNALS: usize = 4096;
 /// Maximum Halo2 transcript length in a `.zacproof`.
 pub const MAX_HALO2_PROOF_SIZE: usize = 16 * 1024 * 1024; // 16 MiB
 
+/// Maximum PLONK / FFLonk payload in a `.zacproof`. snarkjs proofs are ~2 KB.
+pub const MAX_RAW_PROOF_SIZE: usize = 1024 * 1024; // 1 MiB
+
 // ── Flags ────────────────────────────────────────────────────────────────────
 
 pub struct ZacFlags(pub u16);

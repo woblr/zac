@@ -29,8 +29,13 @@ use crate::{
 
 // ── Point parsing (BLS12-381 uses 48-byte Fq coordinates) ────────────────────
 
-fn parse_fq48(b: &[u8; 48]) -> Fq {
-    Fq::from_be_bytes_mod_order(b)
+/// Decode a big-endian base-field element, rejecting values >= the modulus.
+/// Reducing them instead would give every point several valid encodings.
+fn parse_fq48(b: &[u8; 48]) -> ZacResult<Fq> {
+    let mut le = *b;
+    le.reverse();
+    Fq::deserialize_compressed(&le[..])
+        .map_err(|e| ZacError::PointDeserialize(format!("non-canonical BLS12-381 coordinate: {e}")))
 }
 
 fn validate_g1(p: G1Affine, label: &'static str) -> ZacResult<G1Affine> {
@@ -72,16 +77,16 @@ fn validate_g2(p: G2Affine, label: &'static str) -> ZacResult<G2Affine> {
 }
 
 pub fn parse_g1(b: &G1BytesBls) -> ZacResult<G1Affine> {
-    let x = parse_fq48(b.0[0..48].try_into().unwrap());
-    let y = parse_fq48(b.0[48..96].try_into().unwrap());
+    let x = parse_fq48(b.0[0..48].try_into().unwrap())?;
+    let y = parse_fq48(b.0[48..96].try_into().unwrap())?;
     validate_g1(G1Affine::new_unchecked(x, y), "G1")
 }
 
 pub fn parse_g2(b: &G2BytesBls) -> ZacResult<G2Affine> {
-    let x0 = parse_fq48(b.0[0..48].try_into().unwrap());
-    let x1 = parse_fq48(b.0[48..96].try_into().unwrap());
-    let y0 = parse_fq48(b.0[96..144].try_into().unwrap());
-    let y1 = parse_fq48(b.0[144..192].try_into().unwrap());
+    let x0 = parse_fq48(b.0[0..48].try_into().unwrap())?;
+    let x1 = parse_fq48(b.0[48..96].try_into().unwrap())?;
+    let y0 = parse_fq48(b.0[96..144].try_into().unwrap())?;
+    let y1 = parse_fq48(b.0[144..192].try_into().unwrap())?;
     validate_g2(
         G2Affine::new_unchecked(Fq2::new(x0, x1), Fq2::new(y0, y1)),
         "G2",
@@ -156,6 +161,8 @@ pub fn parse_vkey(data: &[u8]) -> ZacResult<VerifyingKey<Bls12_381>> {
 
 // ── Verification ──────────────────────────────────────────────────────────────
 
+const MAX_CACHED_VKEYS: usize = 256;
+
 fn pvk_cache() -> &'static Mutex<HashMap<[u8; 32], PreparedVerifyingKey<Bls12_381>>> {
     static CACHE: OnceLock<Mutex<HashMap<[u8; 32], PreparedVerifyingKey<Bls12_381>>>> =
         OnceLock::new();
@@ -173,6 +180,10 @@ fn get_or_build_pvk(vkey_data: &[u8]) -> ZacResult<PreparedVerifyingKey<Bls12_38
     let vk = parse_vkey(vkey_data)?;
     let pvk = prepare_verifying_key(&vk);
     let mut cache = pvk_cache().lock().unwrap_or_else(|e| e.into_inner());
+    // A service fed many distinct .zac files must not grow without bound.
+    if cache.len() >= MAX_CACHED_VKEYS {
+        cache.clear();
+    }
     Ok(cache.entry(key).or_insert(pvk).clone())
 }
 
