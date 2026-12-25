@@ -70,7 +70,8 @@ fn inspect_zac(path: &PathBuf) -> Result<()> {
     println!("  VKEY  : {} bytes", zac.vkey_bytes.len());
     match &zac.wasm_bytes {
         Some(w) => println!("  WASM  : {} bytes", w.len()),
-        None => println!("  WASM  : (external reference)"),
+        None if m.wasm_url.is_some() => println!("  WASM  : (external reference)"),
+        None => println!("  WASM  : not present"),
     }
     if let Some(ref url) = m.wasm_url {
         println!("  WASM URL : {url}");

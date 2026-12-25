@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod build_cmd;
+mod export_cmd;
 mod extract_cmd;
 mod inspect_cmd;
 mod pack_proof_cmd;
@@ -39,6 +40,9 @@ enum Commands {
     /// Convert snarkjs proof.json + public.json → .zacproof  (groth16 / plonk / fflonk)
     PackProof(pack_proof_cmd::PackProofArgs),
 
+    /// Write a .zacproof's public signals as snarkjs public.json
+    Export(export_cmd::ExportArgs),
+
     /// Extract sections (VKEY, WASM) from a .zac file
     Extract(extract_cmd::ExtractArgs),
 
@@ -51,6 +55,7 @@ fn main() {
 
     let result: Result<()> = match cli.command {
         Commands::Build(args) => build_cmd::run(args),
+        Commands::Export(args) => export_cmd::run(args),
         Commands::Extract(args) => extract_cmd::run(args),
         Commands::Inspect(args) => inspect_cmd::run(args),
         Commands::Prove(args) => prove_cmd::run(args),

@@ -3,6 +3,8 @@ name        = "zac-pack"
 description = "CLI tool for building, inspecting, and verifying ZAC files"
 version.workspace     = true
 edition.workspace     = true
+rust-version.workspace = true
+repository.workspace  = true
 license.workspace     = true
 
 [[bin]]

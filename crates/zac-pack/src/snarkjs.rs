@@ -252,6 +252,26 @@ pub fn encode_public_signals(curve: Curve, json: &Value) -> Result<Vec<[u8; 32]>
     with_encoder!(curve, e => e.signals(json))
 }
 
+/// Inverse of [`encode_public_signals`]: decimal strings for `public.json`.
+pub fn decode_public_signals(curve: Curve, signals: &[[u8; 32]]) -> Result<Vec<String>> {
+    fn decode<R: PrimeField>(signals: &[[u8; 32]]) -> Result<Vec<String>> {
+        signals
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let value = R::deserialize_compressed(&s[..])
+                    .map_err(|_| anyhow!("public signal {i} is not a canonical field element"))?;
+                Ok(value.into_bigint().to_string())
+            })
+            .collect()
+    }
+    match curve {
+        Curve::Bn128 => decode::<ark_bn254::Fr>(signals),
+        Curve::Bls12_381 => decode::<ark_bls12_381::Fr>(signals),
+        c => bail!("curve {c} is not supported"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
