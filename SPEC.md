@@ -215,7 +215,8 @@ setup is needed for proving only and is not part of a `.zac`.
 Files written by early versions hold a complete `ParamsKZG<Bn256>` instead, with
 `params_len = 260 + 128 * 2^k`. A reader **SHOULD** accept that form, using its
 `k`, `g[0]`, `g2` and `s_g2`; a producer **MUST NOT** write it. A reader **MUST**
-reject any other `params_len`, and a VKEY whose `k` differs from the `k` in `vk`.
+reject any other `params_len`, a VKEY whose `k` differs from the `k` in `vk`, and
+a `vk` with trailing bytes or another number of fixed columns than the circuit.
 
 #### PLONK (BN254 and BLS12-381)
 
@@ -322,7 +323,8 @@ for each column:
 ```
 
 `ncols` and `col_len` are u32 (not u16) — sized for arbitrary Halo2
-instance shapes.
+instance shapes. A verifier **MUST** reject `proof` bytes that the transcript
+does not read.
 
 #### PLONK / FFLonk — length-prefixed
 

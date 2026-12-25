@@ -35,7 +35,6 @@
 
 use std::{
     borrow::Borrow,
-    io::BufReader,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -173,11 +172,17 @@ fn decode_vkey_section<ConcreteCircuit: Circuit<Fr>>(
 
     let params = decode_verifier_params(params_bytes)?;
     check_vk_size::<ConcreteCircuit>(vk_bytes, params.k())?;
-    let vk = VerifyingKey::<G1Affine>::read::<_, ConcreteCircuit>(
-        &mut BufReader::new(vk_bytes),
-        SerdeFormat::RawBytes,
-    )
-    .map_err(|e| ZacError::PointDeserialize(format!("vk: {e}")))?;
+    let mut unread = vk_bytes;
+    let vk =
+        VerifyingKey::<G1Affine>::read::<_, ConcreteCircuit>(&mut unread, SerdeFormat::RawBytes)
+            .map_err(|e| ZacError::PointDeserialize(format!("vk: {e}")))?;
+    // halo2 takes the number of commitments from the file and later indexes them
+    // by the circuit's fixed columns, so a short list would panic in verify_proof.
+    if !unread.is_empty() || vk.fixed_commitments().len() != vk.cs().num_fixed_columns() {
+        return Err(ZacError::PointDeserialize(
+            "vk: does not have the shape of this circuit".into(),
+        ));
+    }
 
     Ok((params, vk))
 }
@@ -451,7 +456,8 @@ pub fn verify<ConcreteCircuit: Circuit<Fr>>(
     let instance_refs: Vec<&[Fr]> = instances.iter().map(|c: &Vec<Fr>| c.as_slice()).collect();
 
     let strategy = SingleStrategy::new(&params);
-    let mut transcript = Blake2bRead::<_, _, Challenge255<_>>::init(h2.proof.as_slice());
+    let mut unread = h2.proof.as_slice();
+    let mut transcript = Blake2bRead::<_, _, Challenge255<_>>::init(&mut unread);
 
     verify_proof::<KZGCommitmentScheme<Bn256>, VerifierSHPLONK<Bn256>, _, _, _>(
         &params,
@@ -460,7 +466,16 @@ pub fn verify<ConcreteCircuit: Circuit<Fr>>(
         &[instance_refs.as_slice()],
         &mut transcript,
     )
-    .map_err(|_| ZacError::InvalidProof)
+    .map_err(|_| ZacError::InvalidProof)?;
+
+    // The transcript stops reading once it has what it needs.
+    if !unread.is_empty() {
+        return Err(ZacError::PointDeserialize(format!(
+            "{} trailing bytes in Halo2 proof",
+            unread.len()
+        )));
+    }
+    Ok(())
 }
 
 // ── Integration tests ─────────────────────────────────────────────────────────
@@ -796,6 +811,43 @@ mod tests {
             bad[8 + params_len + 2] = 0;
             let _ = decode_vkey_section::<MulCircuit>(&bad);
         }
+    }
+
+    #[test]
+    fn vk_with_another_number_of_fixed_columns_is_an_error() {
+        let (zac, _) = proven_mul();
+        let vk = 8 + VERIFIER_PARAMS_SIZE;
+        // version ‖ k ‖ compress_selectors ‖ count (u32_le) ‖ commitments
+        let count = vk + 3;
+        assert_eq!(zac.vkey_bytes[count..count + 4], 1u32.to_le_bytes());
+        let first = count + 4..count + 4 + G1_SIZE;
+
+        let mut fewer = zac.vkey_bytes.clone();
+        fewer.drain(first.clone());
+        fewer[count] = 0;
+        let mut more = zac.vkey_bytes.clone();
+        more.splice(first.start..first.start, zac.vkey_bytes[first].to_vec());
+        more[count] = 2;
+        let mut trailing = zac.vkey_bytes.clone();
+        trailing.push(0);
+
+        for mut section in [fewer, more, trailing] {
+            let vk_len = (section.len() - vk) as u32;
+            section[vk - 4..vk].copy_from_slice(&vk_len.to_le_bytes());
+            let err = decode_vkey_section::<MulCircuit>(&section).unwrap_err();
+            assert!(err.to_string().contains("shape of this circuit"), "{err}");
+        }
+    }
+
+    #[test]
+    fn trailing_proof_bytes_are_rejected() {
+        let (zac, mut proof) = proven_mul();
+        let zac_core::zac_proof::ProofData::Halo2(ref mut h2) = proof.proof else {
+            unreachable!()
+        };
+        h2.proof.push(0);
+        let err = verify::<MulCircuit>(&zac, &proof).unwrap_err();
+        assert!(err.to_string().contains("trailing bytes"), "{err}");
     }
 
     // ── Tests: KZG verifier params ────────────────────────────────────────────
