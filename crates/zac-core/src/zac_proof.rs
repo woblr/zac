@@ -2,6 +2,8 @@ use std::{fs, path::Path};
 
 pub use crate::protocols::halo2::Halo2ProofBytes;
 
+use ark_ff::PrimeField;
+
 use crate::{
     error::{ZacError, ZacResult},
     types::{Curve, Protocol, MAGIC_ZAP, MAX_PUBLIC_SIGNALS, MAX_RAW_PROOF_SIZE, SUPPORTED_MAJOR},
@@ -433,6 +435,27 @@ impl ZacProofFile {
     pub fn zac_hash_hex(&self) -> String {
         hex::encode(self.zac_hash)
     }
+    /// Public signals as decimal strings, the format of snarkjs' `public.json`.
+    /// This does not verify the proof.
+    pub fn public_signals_decimal(&self) -> ZacResult<Vec<String>> {
+        fn decode<F: PrimeField>(signals: &[[u8; 32]]) -> ZacResult<Vec<String>> {
+            signals
+                .iter()
+                .map(|s| {
+                    let value = F::deserialize_compressed(&s[..]).map_err(|_| {
+                        ZacError::PointDeserialize("non-canonical Fr public signal".into())
+                    })?;
+                    Ok(value.into_bigint().to_string())
+                })
+                .collect()
+        }
+        match self.curve {
+            Curve::Bn128 => decode::<ark_bn254::Fr>(&self.public_signals),
+            Curve::Bls12_381 => decode::<ark_bls12_381::Fr>(&self.public_signals),
+            c => Err(ZacError::UnknownCurve(c.to_byte())),
+        }
+    }
+
     pub fn public_signal_count(&self) -> u16 {
         self.public_signals.len() as u16
     }

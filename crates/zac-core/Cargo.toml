@@ -10,7 +10,6 @@ license.workspace     = true
 [dependencies]
 serde.workspace        = true
 serde_json.workspace   = true
-zstd.workspace         = true
 crc32fast.workspace    = true
 sha2.workspace         = true
 sha3.workspace         = true
@@ -27,6 +26,14 @@ ark-ec.workspace        = true
 ark-ff.workspace        = true
 ark-serialize.workspace = true
 ark-poly.workspace      = true
+
+# The zstd C library needs a C toolchain with wasm support and a libc, so
+# WebAssembly builds use a pure-Rust implementation instead.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+zstd.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+ruzstd = "0.9.1"
 
 [dev-dependencies]
 ark-snark.workspace     = true

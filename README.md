@@ -94,6 +94,7 @@ Tested against files made by snarkjs 0.7.5. The code has not been audited.
 | `zac-core` | lib | Binary parser/writer, Groth16 prover and verifier, format types |
 | `zac-halo2` | lib | Halo2 (PSE/KZG) integration — separate crate due to incompatible dependency trees |
 | `zac-pack` | bin | CLI: `build`, `inspect`, `prove`, `pack-proof`, `export`, `extract`, `verify` |
+| `zac-wasm` | cdylib | JavaScript bindings: verify proofs in the browser or Node.js |
 
 ---
 
@@ -447,6 +448,27 @@ match &proof.proof {
 }
 ```
 
+### Verify in the browser
+
+`zac-wasm` verifies Groth16, PLONK and FFLonk proofs from JavaScript. Build it with the [`wasm-bindgen` CLI](https://rustwasm.github.io/wasm-bindgen/) in the version `Cargo.lock` pins:
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo build --release -p zac-wasm --target wasm32-unknown-unknown
+wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/zac_wasm.wasm
+```
+
+```js
+import init, { verify } from "./pkg/zac_wasm.js";
+await init();
+
+const result = verify(zacBytes, proofBytes); // Uint8Array; throws if not valid
+if (result.zacHash !== EXPECTED_ZAC_HASH) throw new Error("unknown circuit");
+console.log(result.publicSignals); // ["12", "147"]
+```
+
+Compare `zacHash` with the circuit you expect. A valid proof only says something about the `.zac` it came with.
+
 ---
 
 ## File Format
@@ -514,7 +536,7 @@ zac-pack
 - [x] FFLonk native verifier
 - [x] `zac-pack export` — extract public signals to JSON
 - [ ] KZG params externalization for Halo2 (params_url + params_hash)
-- [ ] WASM-compiled verifier for browser use
+- [x] WASM-compiled verifier for browser use
 - [ ] Registry / CDN spec for `.zac` distribution
 
 ---
