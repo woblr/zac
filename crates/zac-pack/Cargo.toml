@@ -10,7 +10,7 @@ name = "zac-pack"
 path = "src/main.rs"
 
 [dependencies]
-zac-core    = { path = "../zac-core" }
+zac-core    = { path = "../zac-core", version = "0.1.0" }
 clap.workspace       = true
 anyhow.workspace     = true
 serde.workspace      = true

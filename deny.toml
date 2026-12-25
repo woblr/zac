@@ -11,7 +11,12 @@ all-features = true
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 yanked = "deny"
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2024-0388", reason = "`derivative` is unmaintained, compile-time only; required by arkworks 0.4" },
+    { id = "RUSTSEC-2024-0436", reason = "`paste` is unmaintained, compile-time only; required by arkworks 0.4 and halo2curves" },
+    # Keep in sync with .cargo/audit.toml.
+    { id = "RUSTSEC-2025-0055", reason = "tracing-subscriber 0.2 comes from ark-relations 0.4; ZAC never installs a subscriber, so no log output is produced" },
+]
 
 [licenses]
 allow = [
