@@ -6,8 +6,6 @@ use anyhow::{Context, Result};
 use clap::Args;
 use zac_core::ZacProofFile;
 
-use crate::snarkjs;
-
 #[derive(Args)]
 pub struct ExportArgs {
     /// Path to the .zacproof file
@@ -22,7 +20,7 @@ pub struct ExportArgs {
 pub fn run(args: ExportArgs) -> Result<()> {
     let proof = ZacProofFile::load(&args.input)
         .with_context(|| format!("loading {}", args.input.display()))?;
-    let signals = snarkjs::decode_public_signals(proof.curve, &proof.public_signals)?;
+    let signals = proof.public_signals_decimal()?;
     let json = serde_json::to_string_pretty(&signals)?;
     match args.output {
         Some(path) => {

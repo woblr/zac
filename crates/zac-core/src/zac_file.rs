@@ -1,8 +1,4 @@
-use std::{
-    fs,
-    io::{Cursor, Read},
-    path::Path,
-};
+use std::{fs, io::Read, path::Path};
 
 use sha2::{Digest, Sha256};
 
@@ -22,21 +18,40 @@ use crate::{
 // the verifier. Read at most MAX+1 bytes; if MAX+1 were produced, the source
 // was over the limit (any honest section fits inside MAX).
 fn bounded_decompress(raw: &[u8]) -> ZacResult<Vec<u8>> {
-    let mut decoder = zstd::Decoder::new(Cursor::new(raw))
-        .map_err(|e| ZacError::DecompressError(e.to_string()))?;
     let cap = MAX_SECTION_DECOMPRESSED_SIZE as u64;
-    let mut limited = decoder.by_ref().take(cap + 1);
     let mut out = Vec::new();
-    limited
+    zstd_reader(raw)?
+        .take(cap + 1)
         .read_to_end(&mut out)
         .map_err(|e| ZacError::DecompressError(e.to_string()))?;
     if out.len() > MAX_SECTION_DECOMPRESSED_SIZE {
         return Err(ZacError::DecompressError(format!(
-            "section decompresses to more than {} bytes (cap)",
-            MAX_SECTION_DECOMPRESSED_SIZE,
+            "section decompresses to more than {MAX_SECTION_DECOMPRESSED_SIZE} bytes (cap)",
         )));
     }
     Ok(out)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn zstd_reader(raw: &[u8]) -> ZacResult<impl Read + '_> {
+    zstd::Decoder::new(raw).map_err(|e| ZacError::DecompressError(e.to_string()))
+}
+
+#[cfg(target_family = "wasm")]
+fn zstd_reader(raw: &[u8]) -> ZacResult<impl Read + '_> {
+    ruzstd::decoding::StreamingDecoder::new(raw)
+        .map_err(|e| ZacError::DecompressError(e.to_string()))
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn compress(raw: &[u8]) -> ZacResult<Vec<u8>> {
+    zstd::encode_all(raw, 3).map_err(|e| ZacError::DecompressError(e.to_string()))
+}
+
+#[cfg(target_family = "wasm")]
+fn compress(raw: &[u8]) -> ZacResult<Vec<u8>> {
+    use ruzstd::encoding::{compress_to_vec, CompressionLevel};
+    Ok(compress_to_vec(raw, CompressionLevel::Fastest))
 }
 
 // ── Public struct ─────────────────────────────────────────────────────────────
@@ -311,15 +326,15 @@ impl ZacFile {
 
     /// Serialize to binary bytes.
     pub fn to_bytes(&self) -> ZacResult<Vec<u8>> {
-        let compress = ZacFlags(self.flags).compressed();
+        let compressed = ZacFlags(self.flags).compressed();
 
         // Prepare section payloads
         let meta_json = serde_json::to_vec(&self.meta)?;
         let iface_json = serde_json::to_vec(&self.interface)?;
 
         let maybe_compress = |raw: &[u8]| -> ZacResult<Vec<u8>> {
-            if compress {
-                zstd::encode_all(raw, 3).map_err(|e| ZacError::DecompressError(e.to_string()))
+            if compressed {
+                compress(raw)
             } else {
                 Ok(raw.to_vec())
             }
@@ -399,7 +414,7 @@ impl ZacFile {
         out.push(section_count);
 
         // Write section index
-        let per_section_flag: u8 = if compress { 0x01 } else { 0x00 };
+        let per_section_flag: u8 = if compressed { 0x01 } else { 0x00 };
         for (i, s) in sections.iter().enumerate() {
             out.push(s.kind.to_byte());
             out.extend_from_slice(&(offsets[i] as u32).to_le_bytes());

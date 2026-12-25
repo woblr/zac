@@ -4,6 +4,7 @@ members = [
     "crates/zac-core",
     "crates/zac-halo2",
     "crates/zac-pack",
+    "crates/zac-wasm",
 ]
 
 [workspace.package]

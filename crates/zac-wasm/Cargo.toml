@@ -1,0 +1,21 @@
+[package]
+name        = "zac-wasm"
+description = "WebAssembly bindings: verify .zacproof files in the browser or Node.js"
+version.workspace     = true
+edition.workspace     = true
+rust-version.workspace = true
+repository.workspace  = true
+license.workspace     = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+zac-core     = { path = "../zac-core", version = "0.1.0" }
+wasm-bindgen = "0.2"
+
+# zac-core's prover uses OsRng. Verification never draws randomness, but
+# getrandom refuses to compile for this target without a backend.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
