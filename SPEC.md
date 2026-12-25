@@ -487,3 +487,64 @@ BN254 and BLS12-381 have different coordinate sizes (32 vs 48 bytes). A
 shared "G1 = 64 bytes" type historically led to silent truncation bugs in
 related ecosystems. ZAC's type system encodes the distinction so the curve
 mismatch cannot compile.
+
+---
+
+## 10. Static Registry
+
+A registry distributes `.zac` files over HTTP. It is a directory of static
+files, so any web server, object store or CDN can host one without extra code.
+
+```
+<base>/index.json
+<base>/sha256/<hash>.zac
+```
+
+`<hash>` is the `file_hash` (§2.8) as 64 lowercase hex digits without `0x`.
+
+### 10.1 index.json
+
+```json
+{
+  "zac_registry": 1,
+  "circuits": [
+    {
+      "name":     "multiplier2",
+      "version":  "1.0.0",
+      "hash":     "0x3f2a...",
+      "size":     1874,
+      "protocol": "groth16",
+      "curve":    "bn128"
+    }
+  ]
+}
+```
+
+- `zac_registry` is the version of this layout. A client **MUST** reject other
+  values, and **MUST** ignore fields it does not know.
+- `name`, `version`, `protocol` and `curve` are copied from META. `size` is the
+  file size in bytes.
+- `name` and `version` together **MUST** be unique, and **MUST NOT** change
+  their `hash` once published. A changed circuit gets a new version.
+
+### 10.2 Clients
+
+After a download, a client **MUST** compute the `file_hash` and compare it with
+the hash it asked for. The host is therefore not trusted with file contents.
+
+The index is not signed: whoever controls the host decides which hash a name
+points to. An application **SHOULD** ship the hashes of the circuits it accepts
+and use the index for discovery only.
+
+`.zacproof.zac_hash` is enough to locate the circuit of a proof. It says nothing
+about whether that circuit is the right one: anyone can publish a circuit that
+accepts everything. A verifier **MUST** compare the hash with the circuit it
+expects before relying on the result.
+
+### 10.3 Hosting
+
+- Files under `sha256/` never change. Serve them with
+  `Cache-Control: public, max-age=31536000, immutable`.
+- `index.json` changes. Serve it with a short lifetime or `no-cache`.
+- Send `Access-Control-Allow-Origin: *` if browsers should read the registry.
+- Upload new files under `sha256/` before the new `index.json`.

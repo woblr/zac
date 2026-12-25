@@ -9,6 +9,7 @@ mod extract_cmd;
 mod inspect_cmd;
 mod pack_proof_cmd;
 mod prove_cmd;
+mod registry_cmd;
 mod snarkjs;
 mod verify_cmd;
 
@@ -48,6 +49,9 @@ enum Commands {
 
     /// Verify a .zacproof against its .zac circuit file
     Verify(verify_cmd::VerifyArgs),
+
+    /// Add .zac files to a static registry directory
+    RegistryAdd(registry_cmd::RegistryAddArgs),
 }
 
 fn main() {
@@ -60,6 +64,7 @@ fn main() {
         Commands::Inspect(args) => inspect_cmd::run(args),
         Commands::Prove(args) => prove_cmd::run(args),
         Commands::PackProof(args) => pack_proof_cmd::run(args),
+        Commands::RegistryAdd(args) => registry_cmd::run(args),
         Commands::Verify(args) => verify_cmd::run(args),
     };
 

@@ -59,7 +59,7 @@ for (const name of names) {
 
     const result = verify(zac, proof);
     assert.deepEqual(result.publicSignals, ["12", "147"], name);
-    assert.match(result.zacHash, /^[0-9a-f]{64}$/);
+    assert.match(result.zacHash, /^0x[0-9a-f]{64}$/);
 
     const corrupt = Uint8Array.from(proof);
     corrupt[60] ^= 1;

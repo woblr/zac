@@ -23,6 +23,10 @@ pub struct BuildArgs {
     #[arg(long)]
     name: String,
 
+    /// Circuit version (stored in META)
+    #[arg(long, default_value = "1.0.0")]
+    circuit_version: String,
+
     /// ZK protocol: groth16 | plonk | fflonk
     #[arg(long, default_value = "groth16")]
     protocol: String,
@@ -120,10 +124,17 @@ pub fn run(args: BuildArgs) -> Result<()> {
 
     // ── Build META ────────────────────────────────────────────────────────────
     let r1cs_hash = format!("0x{}", hex::encode(Sha256::digest(&r1cs_bytes)));
-    let created_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
+    // SOURCE_DATE_EPOCH (reproducible-builds.org) makes equal inputs give an
+    // equal file hash.
+    let created_at = match std::env::var("SOURCE_DATE_EPOCH") {
+        Ok(t) => t
+            .parse()
+            .context("SOURCE_DATE_EPOCH must be a Unix time in seconds")?,
+        Err(_) => SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64,
+    };
 
     // Bind the META to a specific VKey by hashing its canonical bytes.
     // Lets external systems (CDN, registry) verify a .zac embeds the
@@ -132,7 +143,7 @@ pub fn run(args: BuildArgs) -> Result<()> {
 
     let meta = MetaSection {
         name: args.name.clone(),
-        version: "1.0.0".into(),
+        version: args.circuit_version.clone(),
         protocol: protocol.to_string(),
         curve: curve.to_string(),
         compiler: "circom".into(),

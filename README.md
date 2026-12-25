@@ -93,7 +93,7 @@ Tested against files made by snarkjs 0.7.5. The code has not been audited.
 |---|---|---|
 | `zac-core` | lib | Binary parser/writer, Groth16 prover and verifier, format types |
 | `zac-halo2` | lib | Halo2 (PSE/KZG) integration — separate crate due to incompatible dependency trees |
-| `zac-pack` | bin | CLI: `build`, `inspect`, `prove`, `pack-proof`, `export`, `extract`, `verify` |
+| `zac-pack` | bin | CLI: `build`, `inspect`, `prove`, `pack-proof`, `export`, `extract`, `verify`, `registry-add` |
 | `zac-wasm` | cdylib | JavaScript bindings: verify proofs in the browser or Node.js |
 
 ---
@@ -143,6 +143,9 @@ Optional flags:
 - `--wasm` can be left out to build a bundle without the witness generator
 - `--interface interface.json` — embed named signal definitions
 - `--no-compress` — disable zstd compression (larger file, faster read)
+- `--circuit-version 1.2.0` — version stored in META (default: `1.0.0`)
+
+Set `SOURCE_DATE_EPOCH` to a fixed Unix time to get the same file, and so the same hash, from the same inputs.
 
 ---
 
@@ -183,6 +186,8 @@ zac-pack verify \
   --zac   age_proof.zac   \
   --proof output.zacproof
 ```
+
+Add `--zac-hash 0x68d0b0af…` to accept only that exact circuit. Do this whenever the `.zac` comes from someone else: a valid proof only says something about the `.zac` it came with.
 
 Exit codes:
 
@@ -266,6 +271,21 @@ zac-pack extract age_proof.zac --hex-preview 32
 
 # List available sections
 zac-pack extract age_proof.zac
+```
+
+---
+
+### `registry-add` — Publish circuits as static files
+
+```bash
+zac-pack registry-add --registry ./registry age_proof.zac other.zac
+```
+
+This stores each file as `sha256/<hash>.zac` and lists it in `index.json`. Upload the directory to any web server or CDN. A published name and version cannot be replaced; build changed circuits with a new `--circuit-version`. Clients fetch by hash and check it, see [SPEC §10](SPEC.md#10-static-registry):
+
+```bash
+curl -fO https://zac.example.com/sha256/$HASH.zac
+zac-pack verify --zac $HASH.zac --zac-hash $HASH --proof output.zacproof
 ```
 
 ---
@@ -463,7 +483,7 @@ import init, { verify } from "./pkg/zac_wasm.js";
 await init();
 
 const result = verify(zacBytes, proofBytes); // Uint8Array; throws if not valid
-if (result.zacHash !== EXPECTED_ZAC_HASH) throw new Error("unknown circuit");
+if (result.zacHash !== "0x68d0b0af…") throw new Error("unknown circuit");
 console.log(result.publicSignals); // ["12", "147"]
 ```
 
@@ -523,6 +543,7 @@ zac-pack
 ├── inspect_cmd.rs
 ├── prove_cmd.rs
 ├── pack_proof_cmd.rs
+├── registry_cmd.rs
 └── verify_cmd.rs
 ```
 
@@ -535,7 +556,7 @@ zac-pack
 - [x] `zac-pack export` — extract public signals to JSON
 - [x] Compact Halo2 files — store only the KZG values a verifier needs
 - [x] WASM-compiled verifier for browser use
-- [ ] Registry / CDN spec for `.zac` distribution
+- [x] Registry spec for `.zac` distribution ([SPEC §10](SPEC.md#10-static-registry))
 
 ---
 
