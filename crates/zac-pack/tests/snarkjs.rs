@@ -124,6 +124,15 @@ fn snarkjs_proofs_verify() {
         let out = verify(&zac, &proof);
         assert!(out.status.success(), "{curve} {protocol}: {}", stderr(&out));
 
+        // `export` gives back exactly the public.json that went in.
+        let out = Command::new(env!("CARGO_BIN_EXE_zac-pack"))
+            .arg("export")
+            .arg(&proof)
+            .output()
+            .unwrap();
+        let json = |bytes: &[u8]| serde_json::from_slice::<serde_json::Value>(bytes).unwrap();
+        assert_eq!(json(&out.stdout), json(&fs::read(&public).unwrap()));
+
         // Same proof, different claim: circuit has c = 12, d = 147.
         let wrong = dir.join("wrong.json");
         fs::write(&wrong, r#"["12","148"]"#).unwrap();

@@ -9,7 +9,7 @@
 A portable binary format and Rust toolkit for packaging, distributing, proving, and verifying zero-knowledge circuits — without Node.js.
 
 [![Website](https://img.shields.io/badge/website-zacprotocol.com-2563EB?style=flat-square&logo=googlechrome&logoColor=white)](https://zacprotocol.com)
-[![Rust](https://img.shields.io/badge/rust-1.75%2B-orange?style=flat-square&logo=rust)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?style=flat-square&logo=rust)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![Protocols](https://img.shields.io/badge/protocols-Groth16%20·%20Halo2%20·%20PLONK%20·%20FFLonk-purple?style=flat-square)](#supported-protocols)
 
@@ -78,10 +78,12 @@ circuit.r1cs + vkey.json + circuit.wasm
 | Groth16 | BN254 | ✓ | ✓ native | ✓ native |
 | Groth16 | BLS12-381 | ✓ | ✓ native | ✓ native |
 | Halo2 (KZG/SHPLONK) | BN254 | ✓ (`zac-halo2`) | ✓ (`zac-halo2`) | ✓ (`zac-halo2`) |
-| PLONK | BN254 | — | bridge only | — |
-| FFLonk | BN254 | — | bridge only | — |
+| PLONK | BN254, BLS12-381 | ✓ | snarkjs | ✓ native |
+| FFLonk | BN254 | ✓ | snarkjs | ✓ native |
 
-*Bridge = wrap snarkjs `proof.json` output via `zac-pack pack-proof`.*
+*snarkjs = prove with snarkjs, then convert `proof.json` with `zac-pack pack-proof`. Works for Groth16 too.*
+
+Tested against files made by snarkjs 0.7.5. The code has not been audited.
 
 ---
 
@@ -91,7 +93,7 @@ circuit.r1cs + vkey.json + circuit.wasm
 |---|---|---|
 | `zac-core` | lib | Binary parser/writer, Groth16 prover and verifier, format types |
 | `zac-halo2` | lib | Halo2 (PSE/KZG) integration — separate crate due to incompatible dependency trees |
-| `zac-pack` | bin | CLI: `build`, `inspect`, `prove`, `pack-proof`, `extract`, `verify` |
+| `zac-pack` | bin | CLI: `build`, `inspect`, `prove`, `pack-proof`, `export`, `extract`, `verify` |
 
 ---
 
@@ -99,14 +101,14 @@ circuit.r1cs + vkey.json + circuit.wasm
 
 ### Prerequisites
 
-- Rust 1.75+ (`rustup update stable`)
+- Rust 1.85+ (`rustup update stable`)
 - A circuit compiled with [circom](https://docs.circom.io) or [halo2](https://zcash.github.io/halo2/)
 
 ### Build
 
 ```bash
-git clone <repo>
-cd Zac
+git clone https://github.com/woblr/zac.git
+cd zac
 cargo build --release
 # binary at: target/release/zac-pack
 ```
@@ -117,14 +119,7 @@ cargo build --release
 cargo test --workspace
 ```
 
-Expected output: **21 tests, 0 failures**.
-
-The suite includes:
-
-- 9 unit tests in `zac-core` (binary round-trip, magic, CRC, error paths)
-- 8 forgery-vector regression tests (off-curve / identity / non-canonical Fr / reserved-flag / oversized public_count / curve-byte / magic-byte)
-- 2 Groth16 end-to-end round-trips (BN254 and BLS12-381)
-- 2 Halo2 PSE round-trips (valid + tampered)
+The suite covers format round-trips, forged and malformed files, every point and scalar of PLONK and FFLonk proofs, Halo2 proofs, and end-to-end CLI runs on real snarkjs files (`fixtures/snarkjs`).
 
 ---
 
@@ -143,6 +138,8 @@ zac-pack build \
 ```
 
 Optional flags:
+- `--protocol plonk|fflonk`, `--curve bls12_381` (default: `groth16`, `bn128`)
+- `--wasm` can be left out to build a bundle without the witness generator
 - `--interface interface.json` — embed named signal definitions
 - `--no-compress` — disable zstd compression (larger file, faster read)
 
@@ -160,7 +157,7 @@ zac-pack prove \
   --output output.zacproof
 ```
 
-The prover enforces R1CS constraints from the `.zkey` coefficient section, producing a cryptographically valid Groth16 proof without Node.js.
+The key must belong to the circuit and setup in the `.zac`. The prover checks its own proof before writing it, so a witness that breaks a constraint gives an error and no file.
 
 ---
 
@@ -202,11 +199,11 @@ The verifier checks (in order):
 4. Protocol and curve match between `.zacproof` header and `.zac` META
 5. `vk_fingerprint` in META matches `SHA-256(VKEY)` (when present)
 6. Public input count matches INTERFACE declaration
-7. Each G1/G2 point: on curve, not the identity, in the prime-order subgroup
+7. Each G1/G2 point: on curve, in the prime-order subgroup and, for Groth16, not the identity
 8. Each public signal decodes as canonical Fr (< modulus)
 9. Cryptographic pairing check (arkworks)
 
-The CLI dispatches Groth16 directly. Halo2 verification is exposed only through the library API (`zac_halo2::verify::<C>(zac, proof)`), because the circuit type must be supplied as a generic parameter — see the Halo2 example below.
+The CLI verifies Groth16, PLONK and FFLonk. Halo2 verification is exposed only through the library API (`zac_halo2::verify::<C>(zac, proof)`), because the circuit type must be supplied as a generic parameter — see the Halo2 example below.
 
 ---
 
@@ -219,17 +216,38 @@ zac-pack inspect output.zacproof
 
 Sample output:
 ```
-── ZAC FILE ──────────────────────────────────
-Name        : age_proof
-Protocol    : Groth16
-Curve       : BN254
-Version     : 1.0.0
-Compiler    : circom 2.1.8
-File hash   : 0x3fa1c8…
-VKEY size   : 1824 bytes
-WASM size   : 289 KB (embedded)
-Pub. inputs : 1
+  ZAC ver   : 1.0
+  Hash      : 0x68d0b0af…
+
+  ── META ─────────────────────────────
+  Name      : age_proof
+  Version   : 1.0.0
+  Protocol  : groth16
+  Curve     : bn128
+  Compiler  : circom v2.1.6
+  …
+
+  ── INTERFACE ────────────────────────
+  Public inputs  (2):
+    [0] public_0 : field
+    [1] public_1 : field
+  …
+
+  ── SECTIONS ─────────────────────────
+  VKEY  : 644 bytes
+  WASM  : not present
 ```
+
+---
+
+### `export` — Public signals as JSON
+
+```bash
+zac-pack export output.zacproof                       # print
+zac-pack export output.zacproof --output public.json  # write a file
+```
+
+The output has the format of snarkjs' `public.json`. `export` does not check the proof, so run `verify` first.
 
 ---
 
@@ -326,7 +344,7 @@ Add to `Cargo.toml`:
 ```toml
 [dependencies]
 zac-halo2    = { path = "path/to/zac-halo2" }
-halo2_proofs = { git = "https://github.com/privacy-scaling-explorations/halo2", tag = "v0.3.0" }
+halo2_proofs = { git = "https://github.com/privacy-scaling-explorations/halo2", rev = "73408a140737d8336490452193b21f5a7a94e7de" }
 halo2curves  = "0.6"
 ```
 
@@ -354,6 +372,7 @@ use zac_halo2::ZacHalo2Builder;
 let zac = ZacHalo2Builder::new("my_circuit")
     .params(params.clone())
     .vk(vk.clone())
+    .interface(interface) // one public_inputs entry per public instance value
     .compress(true)
     .build()?;
 
@@ -380,8 +399,7 @@ zacproof.save("output.zacproof")?;
 ```rust
 use zac_halo2::verify;
 
-let valid = verify::<MyCircuit>(&zac, &zacproof)?;
-assert!(valid);
+verify::<MyCircuit>(&zac, &zacproof)?; // Ok(()) means valid
 ```
 
 > `verify::<MyCircuit>` — the type parameter must match the circuit type used during keygen.
@@ -402,10 +420,10 @@ println!("circuit  : {}", zac.meta.name);
 println!("protocol : {}", zac.meta.protocol);
 println!("curve    : {}", zac.meta.curve);
 
-match verify(&zac, &proof)? {
-    true  => println!("✓ proof valid"),
-    false => println!("✗ proof invalid"),
-}
+// Ok(()) means valid. ZacError::InvalidProof means the math check failed;
+// other errors mean the files are malformed or do not belong together.
+verify(&zac, &proof)?;
+println!("✓ proof valid");
 ```
 
 ### Parse a `.zacproof` manually
@@ -464,20 +482,23 @@ zac-core
 ├── error.rs          — ZacError / ZacResult
 ├── types.rs          — Protocol, Curve, flags, section types
 └── protocols/
-    ├── mod.rs        — ProofSystem trait
+    ├── kzg.rs        — shared transcript, decoding and pairing code
     ├── groth16/
-    │   ├── zkey.rs       — .zkey / .wtns parser + R1CS coefficient parser
-    │   ├── bn254.rs      — Groth16/BN254 prover + verifier (arkworks)
-    │   └── bls12_381.rs  — Groth16/BLS12-381 prover + verifier (arkworks)
-    ├── plonk/        — stub (bridge mode)
-    ├── fflonk/       — stub (bridge mode)
+    │   ├── zkey.rs       — .zkey / .wtns parser
+    │   ├── prover.rs     — prover for snarkjs keys, generic over the curve
+    │   ├── bn254.rs      — Groth16/BN254 verifier
+    │   └── bls12_381.rs  — Groth16/BLS12-381 verifier
+    ├── plonk.rs      — PLONK verifier
+    ├── fflonk.rs     — FFLonk verifier
     └── halo2/        — Halo2ProofBytes format definition
 
 zac-halo2
 └── lib.rs            — ZacHalo2Builder, pack_proof, verify (PSE halo2_proofs)
 
 zac-pack
+├── snarkjs.rs         — snarkjs JSON → binary layouts
 ├── build_cmd.rs
+├── export_cmd.rs
 ├── extract_cmd.rs
 ├── inspect_cmd.rs
 ├── prove_cmd.rs
@@ -489,9 +510,9 @@ zac-pack
 
 ## Roadmap
 
-- [ ] PLONK native verifier (jf-plonk or custom)
-- [ ] FFLonk native verifier
-- [ ] `zac-pack export` — extract public signals to JSON
+- [x] PLONK native verifier
+- [x] FFLonk native verifier
+- [x] `zac-pack export` — extract public signals to JSON
 - [ ] KZG params externalization for Halo2 (params_url + params_hash)
 - [ ] WASM-compiled verifier for browser use
 - [ ] Registry / CDN spec for `.zac` distribution

@@ -9,8 +9,9 @@ members = [
 [workspace.package]
 version     = "0.1.0"
 edition     = "2021"
+rust-version = "1.85"
+repository  = "https://github.com/woblr/zac"
 license     = "MIT"
-authors     = ["ZAC Authors"]
 
 [workspace.dependencies]
 # serialization
@@ -38,13 +39,9 @@ ark-ff           = "0.4"
 ark-serialize    = "0.4"
 ark-poly         = "0.4"
 ark-relations    = "0.4"
-ark-std          = "0.4"
 
 # randomness
 rand        = { version = "0.8", features = ["getrandom"] }
-
-# performance
-rayon       = "1"
 
 # error handling
 thiserror   = "1"

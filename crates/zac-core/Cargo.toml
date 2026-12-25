@@ -3,6 +3,8 @@ name        = "zac-core"
 description = "ZAC file format parser, writer, and multi-protocol verifier/prover library"
 version.workspace     = true
 edition.workspace     = true
+rust-version.workspace = true
+repository.workspace  = true
 license.workspace     = true
 
 [dependencies]
